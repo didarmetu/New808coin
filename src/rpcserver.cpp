@@ -352,6 +352,7 @@ static const CRPCCommand vRPCCommands[] =
         {"new808coin", "getmasternodeoutputs", &getmasternodeoutputs, true, true, true},
         {"new808coin", "listmasternodeconf", &listmasternodeconf, true, true, false},
         {"new808coin", "getmasternodestatus", &getmasternodestatus, true, true, false},
+        {"new808coin", "multimasterstatus", &multimasterstatus, true, true, false},
         {"new808coin", "getmasternodewinners", &getmasternodewinners, true, true, false},
         {"new808coin", "getmasternodescores", &getmasternodescores, true, true, false},
         {"new808coin", "mnbudget", &mnbudget, true, true, false},

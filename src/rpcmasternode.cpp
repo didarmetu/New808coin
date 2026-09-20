@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "activemasternode.h"
+#include "hostedmasternode.h"
 #include "db.h"
 #include "init.h"
 #include "main.h"
@@ -57,6 +58,71 @@ void SendMoney(const CTxDestination& address, CAmount nValue, CWalletTx& wtxNew,
     }
     if (!pwalletMain->CommitTransaction(wtxNew, reservekey))
         throw JSONRPCError(RPC_WALLET_ERROR, "Error: The transaction was rejected! This might happen if some of the coins in your wallet were already spent, such as if you used a copy of wallet.dat and coins were spent in the copy but not marked as spent here.");
+}
+
+UniValue multimasterstatus(const UniValue& params, bool fHelp)
+{
+    if (fHelp || params.size() != 0)
+        throw runtime_error(
+            "multimasterstatus\n"
+            "\nReturns the status of masternode identities hosted by this node.\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"masternodes\": [ ... ],\n"
+            "  \"enabled\": true|false,\n"
+            "  \"loaded\": n,\n"
+            "  \"registered\": n,\n"
+            "  \"host_pinged\": n,\n"
+            "  \"unregistered\": n,\n"
+            "  \"waiting_for_host_ping\": n,\n"
+            "  \"errors\": n\n"
+            "}\n");
+
+    UniValue result(UniValue::VOBJ);
+    UniValue entries(UniValue::VARR);
+    const std::vector<CHostedMasternodeStatus> statuses =
+        hostedMasternodes.GetStatus();
+
+    uint64_t registeredCount = 0;
+    uint64_t hostPingedCount = 0;
+    uint64_t errorCount = 0;
+
+    BOOST_FOREACH (const CHostedMasternodeStatus& status, statuses) {
+        if (status.registered)
+            registeredCount++;
+        if (status.hostLastPing > 0)
+            hostPingedCount++;
+        if (!status.lastError.empty())
+            errorCount++;
+
+        UniValue obj(UniValue::VOBJ);
+        obj.push_back(Pair("alias", status.alias));
+        obj.push_back(Pair("service", status.service));
+        obj.push_back(Pair("vin", status.vin));
+        obj.push_back(Pair("registered", status.registered));
+        obj.push_back(Pair("network_last_ping", status.networkLastPing));
+        obj.push_back(Pair("host_last_ping", status.hostLastPing));
+        obj.push_back(Pair("last_error", status.lastError));
+        entries.push_back(obj);
+    }
+
+    const uint64_t loadedCount = static_cast<uint64_t>(statuses.size());
+    const uint64_t unregisteredCount = loadedCount - registeredCount;
+    const uint64_t waitingForHostPingCount =
+        registeredCount >= hostPingedCount
+            ? registeredCount - hostPingedCount
+            : 0;
+
+    result.push_back(Pair("masternodes", entries));
+    result.push_back(Pair("enabled", fMultiMaster));
+    result.push_back(Pair("loaded", loadedCount));
+    result.push_back(Pair("registered", registeredCount));
+    result.push_back(Pair("host_pinged", hostPingedCount));
+    result.push_back(Pair("unregistered", unregisteredCount));
+    result.push_back(Pair("waiting_for_host_ping", waitingForHostPingCount));
+    result.push_back(Pair("errors", errorCount));
+
+    return result;
 }
 
 // This command is retained for backwards compatibility, but is deprecated.

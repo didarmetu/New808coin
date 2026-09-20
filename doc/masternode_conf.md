@@ -1,7 +1,7 @@
-Multi masternode config
-=======================
+Controller masternode config
+============================
 
-The multi masternode config allows you to control multiple masternodes from a single wallet. The wallet needs to have a valid collateral output of 2500 coins for each masternode. To use this, place a file named masternode.conf in the data directory of your install:
+The masternode config allows you to control multiple masternodes from a single wallet. The wallet needs to have a valid collateral output of 25,000 coins for each masternode. To use this, place a file named masternode.conf in the data directory of your install:
  * Windows: %APPDATA%\New808coin\
  * Mac OS: ~/Library/Application Support/New808coin/
  * Unix/Linux: ~/.new808coin/
@@ -16,7 +16,7 @@ mn3 127.0.0.4:16942 92Da1aYg6sbenP6uwskJgEY2XWB5LwJ7bXRqc3UPeShtHWJDjDv db478e78
 ```
 
 In the example above:
-* the collateral for mn1 consists of transaction 2bcd3c84c84f87eaa86e4e56834c92927a07f9e18718810b92e0d0324456a67c, output index 0 has amount 2500
+* the collateral for mn1 consists of transaction 2bcd3c84c84f87eaa86e4e56834c92927a07f9e18718810b92e0d0324456a67c, output index 0 has amount 25,000
 * masternode 2 will donate 33% of its income
 * masternode 3 will donate 100% of its income
 
@@ -30,3 +30,7 @@ The following new RPC commands are supported:
 * outputs: list available collateral output transaction ids and corresponding collateral output indexes
 
 When using the multi masternode setup, it is advised to run the wallet with 'masternode=0' as it is not needed anymore.
+
+Hosting multiple masternode identities from one daemon is documented in
+[multimaster.md](multimaster.md). The controller wallet still owns the
+collateral and performs the initial masternode broadcasts.

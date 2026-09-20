@@ -126,6 +126,7 @@ BITCOIN_CORE_H = \
   masternode-sync.h \
   masternodeman.h \
   masternodeconfig.h \
+  multimasterconfig.h \
   masternode-helpers.h \
   merkleblock.h \
   miner.h \
@@ -236,6 +237,8 @@ libbitcoin_wallet_a_CFLAGS = -fPIC
 libbitcoin_wallet_a_CPPFLAGS = $(BITCOIN_INCLUDES)
 libbitcoin_wallet_a_SOURCES = \
   activemasternode.cpp \
+  hostedmasternode.cpp \
+  hostedmasternode.h \
   bip38.cpp \
   db.cpp \
   crypter.cpp \
@@ -245,6 +248,7 @@ libbitcoin_wallet_a_SOURCES = \
   masternode-payments.cpp \
   masternode-sync.cpp \
   masternodeconfig.cpp \
+  multimasterconfig.cpp \
   masternodeman.cpp \
   masternode-helpers.cpp \
   rpcdump.cpp \
