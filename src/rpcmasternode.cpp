@@ -18,6 +18,8 @@
 
 #include <boost/tokenizer.hpp>
 #include <fstream>
+#include <map>
+#include <vector>
 
 static void EnsureMasternodeWalletAvailable()
 {
@@ -200,19 +202,134 @@ UniValue masternode(const UniValue& params, bool fHelp)
     return NullUniValue;
 }
 
+
+// Reporting-only history of matching standard masternode
+// payment outputs. Never used for payment selection or
+// consensus validation.
+struct CMasternodeObservedPayment
+{
+    int height;
+    int64_t time;
+    CAmount amount;
+
+    CMasternodeObservedPayment()
+        : height(0), time(0), amount(0)
+    {
+    }
+};
+
+static void ScanObservedMasternodePayments(
+    std::map<CScript, CMasternodeObservedPayment>& payments,
+    int& scannedBlocks,
+    bool& complete,
+    int maxBlocks)
+{
+
+    scannedBlocks = 0;
+    complete = true;
+
+    std::vector<const CBlockIndex*> indexes;
+    const CBlockIndex* snapshotTip = NULL;
+
+    {
+        LOCK(cs_main);
+
+        snapshotTip = chainActive.Tip();
+
+        const CBlockIndex* pindex = snapshotTip;
+
+        while (pindex != NULL &&
+               pindex->pprev != NULL &&
+               pindex->nHeight > Params().LAST_POW_BLOCK() &&
+               indexes.size() < static_cast<size_t>(maxBlocks)) {
+            indexes.push_back(pindex);
+            pindex = pindex->pprev;
+        }
+    }
+
+    for (size_t i = 0; i < indexes.size(); ++i) {
+        const CBlockIndex* pindex = indexes[i];
+
+        CBlock block;
+
+        if (!ReadBlockFromDisk(block, pindex)) {
+            complete = false;
+            break;
+        }
+
+        ++scannedBlocks;
+
+        if (!block.IsProofOfStake() ||
+            block.vtx.size() < 2)
+            continue;
+
+        const CTransaction& stake = block.vtx[1];
+
+        if (!stake.IsCoinStake() ||
+            stake.vout.size() < 3)
+            continue;
+
+        // Standard PoS masternode payments are appended
+        // as the final coinstake output.
+        const CTxOut& output = stake.vout.back();
+
+        int rewardHeight = pindex->pprev->nHeight;
+
+        if (pindex->nHeight >= 1000001)
+            rewardHeight = pindex->nHeight;
+
+        const CAmount blockValue = GetBlockValue(
+            rewardHeight,
+            pindex->pprev->nMoneySupply);
+
+        const CAmount expectedPayment =
+            GetMasternodePayment(rewardHeight, blockValue);
+
+        if (expectedPayment <= 0 ||
+            output.nValue != expectedPayment ||
+            output.scriptPubKey.empty())
+            continue;
+
+        if (payments.count(output.scriptPubKey))
+            continue;
+
+        CMasternodeObservedPayment payment;
+
+        payment.height = pindex->nHeight;
+        payment.time = pindex->GetBlockTime();
+        payment.amount = output.nValue;
+
+        payments.insert(
+            std::make_pair(output.scriptPubKey, payment));
+    }
+
+    // A new block is harmless, but a reorganization
+    // invalidating the snapshot requires discarding results.
+    {
+        LOCK(cs_main);
+
+        if (snapshotTip == NULL ||
+            chainActive[snapshotTip->nHeight] != snapshotTip) {
+            payments.clear();
+            scannedBlocks = 0;
+            complete = false;
+        }
+    }
+}
+
 UniValue listmasternodes(const UniValue& params, bool fHelp)
 {
     std::string strFilter = "";
+    int historyBlocks = 0;
 
-    if (params.size() == 1) strFilter = params[0].get_str();
-
-    if (fHelp || (params.size() > 1))
+    if (fHelp || (params.size() > 2))
         throw runtime_error(
-            "listmasternodes ( \"filter\" )\n"
+            "listmasternodes ( \"filter\" historyblocks )\n"
             "\nGet a ranked list of masternodes\n"
 
             "\nArguments:\n"
             "1. \"filter\"    (string, optional) Filter search text. Partial match by txhash, status, or addr.\n"
+            "2. historyblocks (numeric, optional, default=0) Scan up to 10000 recent PoS blocks.\n"
 
             "\nResult:\n"
             "[\n"
@@ -232,11 +349,29 @@ UniValue listmasternodes(const UniValue& params, bool fHelp)
             "    \"activetime\": ttt,   (numeric) The time in seconds since epoch (Jan 1 1970 GMT) masternode has been active\n"
             "    \"lastpaid\": ttt,     (numeric) Vote-based last payment time estimate; zero if no qualifying recent vote record exists\n"
             "    \"last_paid_block\": n,  (numeric) Most recent searched block with at least two matching payment votes; not verified on-chain\n"
+            "    \"last_observed_payment_block\": n, (numeric) Latest matching standard PoS payment output\n"
+            "    \"last_observed_payment_time\": t, (numeric) Block timestamp of matching output\n"
+            "    \"last_observed_payment_amount\": a, (numeric) Matching output amount in N808\n"
+            "    \"payment_history_scanned_blocks\": n, (numeric) Number of recent blocks scanned\n"
+            "    \"payment_history_complete\": b, (boolean) Requested scan completed without read or chain errors\n"
             "  }\n"
             "  ,...\n"
             "]\n"
             "\nExamples:\n" +
-            HelpExampleCli("masternodelist", "") + HelpExampleRpc("masternodelist", ""));
+            HelpExampleCli("listmasternodes", "") +
+            HelpExampleRpc("listmasternodes", ""));
+
+    if (params.size() >= 1)
+        strFilter = params[0].get_str();
+
+    if (params.size() >= 2) {
+        historyBlocks = params[1].get_int();
+
+        if (historyBlocks < 0 || historyBlocks > 10000)
+            throw JSONRPCError(
+                RPC_INVALID_PARAMETER,
+                "historyblocks must be between 0 and 10000");
+    }
 
     UniValue ret(UniValue::VARR);
     int nHeight;
@@ -246,6 +381,16 @@ UniValue listmasternodes(const UniValue& params, bool fHelp)
         if(!pindex) return 0;
         nHeight = pindex->nHeight;
     }
+    std::map<CScript, CMasternodeObservedPayment> observedPayments;
+    int scannedBlocks = 0;
+    bool historyComplete = false;
+
+    if (historyBlocks > 0) {
+        ScanObservedMasternodePayments(
+            observedPayments, scannedBlocks,
+            historyComplete, historyBlocks);
+    }
+
     std::vector<pair<int, CMasternode> > vMasternodeRanks = mnodeman.GetMasternodeRanks(nHeight);
     BOOST_FOREACH (PAIRTYPE(int, CMasternode) & s, vMasternodeRanks) {
         UniValue obj(UniValue::VOBJ);
@@ -282,6 +427,35 @@ UniValue listmasternodes(const UniValue& params, bool fHelp)
             obj.push_back(Pair("activetime", (int64_t)(mn->lastPing.sigTime - mn->sigTime)));
             obj.push_back(Pair("lastpaid", (int64_t)mn->GetLastPaid()));
             obj.push_back(Pair("last_paid_block", mn->GetLastPaidBlock()));
+
+            if (historyBlocks > 0) {
+                const CScript paymentScript =
+                    GetScriptForDestination(
+                        mn->pubKeyCollateralAddress.GetID());
+
+                std::map<CScript, CMasternodeObservedPayment>::const_iterator
+                    paymentIt = observedPayments.find(paymentScript);
+
+                CMasternodeObservedPayment observed;
+
+                if (paymentIt != observedPayments.end())
+                    observed = paymentIt->second;
+
+                obj.push_back(Pair("last_observed_payment_block",
+                                   observed.height));
+
+                obj.push_back(Pair("last_observed_payment_time",
+                                   observed.time));
+
+                obj.push_back(Pair("last_observed_payment_amount",
+                                   ValueFromAmount(observed.amount)));
+
+                obj.push_back(Pair("payment_history_scanned_blocks",
+                                   scannedBlocks));
+
+                obj.push_back(Pair("payment_history_complete",
+                                   historyComplete));
+            }
 
             ret.push_back(obj);
         }

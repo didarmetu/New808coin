@@ -48,6 +48,28 @@ UniValue CallRPC(string args)
 
 BOOST_AUTO_TEST_SUITE(rpc_tests)
 
+BOOST_AUTO_TEST_CASE(rpc_masternode_history_conversion)
+{
+    std::vector<std::string> args;
+    args.push_back("");
+    args.push_back("1000");
+
+    UniValue params = RPCConvertValues("listmasternodes", args);
+
+    BOOST_REQUIRE_EQUAL(params.size(), 2U);
+    BOOST_CHECK(params[0].isStr());
+    BOOST_CHECK_EQUAL(params[0].get_str(), "");
+    BOOST_CHECK(params[1].isNum());
+    BOOST_CHECK_EQUAL(params[1].get_int(), 1000);
+
+    args[1] = "not_a_number";
+
+    BOOST_CHECK_THROW(
+        RPCConvertValues("listmasternodes", args),
+        std::runtime_error);
+}
+
+
 BOOST_AUTO_TEST_CASE(rpc_rawparams)
 {
     // Test raw transaction API argument handling

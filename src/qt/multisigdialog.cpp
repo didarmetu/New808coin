@@ -184,7 +184,11 @@ void MultisigDialog::on_importAddressButton_clicked(){
     addMultisig(stoi(vRedeem[0]), keys);
 
     // rescan to find txs associated with imported address
-    pwalletMain->ScanForWalletTransactions(chainActive.Genesis(), true);
+    if (pwalletMain->ScanForWalletTransactions(chainActive.Genesis(), true) < 0) {
+        ui->addMultisigStatus->setStyleSheet("QLabel { color: red; }");
+        ui->addMultisigStatus->setText(tr("Wallet rescan failed. Imported data may already be saved."));
+        return;
+    }
     pwalletMain->ReacceptWalletTransactions();
 }
 

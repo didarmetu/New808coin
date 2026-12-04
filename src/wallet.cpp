@@ -1015,7 +1015,13 @@ int CWallet::ScanForWalletTransactions(CBlockIndex* pindexStart, bool fUpdate)
                 ShowProgress(_("Rescanning..."), std::max(1, std::min(99, (int)((Checkpoints::GuessVerificationProgress(pindex, false) - dProgressStart) / (dProgressTip - dProgressStart) * 100))));
 
             CBlock block;
-            ReadBlockFromDisk(block, pindex);
+            if (!ReadBlockFromDisk(block, pindex)) {
+                LogPrintf("Wallet rescan failed at block %d, hash=%s\n",
+                          pindex->nHeight,
+                          pindex->GetBlockHash().ToString());
+                ShowProgress(_("Rescanning..."), 100);
+                return -1;
+            }
             BOOST_FOREACH (CTransaction& tx, block.vtx) {
                 if (AddToWalletIfInvolvingMe(tx, &block, fUpdate))
                     ret++;

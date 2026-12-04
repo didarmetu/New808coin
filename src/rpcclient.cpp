@@ -119,6 +119,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
         {"setstakesplitthreshold", 0},
         {"autocombinerewards", 0},
         {"autocombinerewards", 1},
+        {"listmasternodes", 1},
         {"getfeeinfo", 0}
     };
 
