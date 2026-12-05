@@ -170,9 +170,9 @@ jobs:
           plutil -insert CFBundlePackageType \
             -string "APPL" "$PLIST"
           plutil -insert CFBundleVersion \
-            -string "5.2.6.10" "$PLIST"
+            -string "5.2.6.11" "$PLIST"
           plutil -insert CFBundleShortVersionString \
-            -string "5.2.6.10" "$PLIST"
+            -string "5.2.6.11" "$PLIST"
           plutil -insert LSMinimumSystemVersion \
             -string "15.0" "$PLIST"
           plutil -insert NSHighResolutionCapable \
@@ -466,12 +466,12 @@ jobs:
           test_command \
             "$PACKAGE/bin/new808coind" \
             "--version" \
-            "version"
+            "v5[.]2[.]6[.]11-GA"
 
           test_command \
             "$PACKAGE/bin/new808coin-cli" \
             "--version" \
-            "version"
+            "v5[.]2[.]6[.]11-GA"
 
           test_command \
             "$PACKAGE/bin/new808coin-tx" \
@@ -481,7 +481,7 @@ jobs:
           test_command \
             "$PACKAGE/New808coin-Qt.app/Contents/MacOS/new808coin-qt" \
             "--version" \
-            "version"
+            "v5[.]2[.]6[.]11-GA"
 
       - name: Create final ZIP
         shell: bash
@@ -489,7 +489,7 @@ jobs:
           set -euo pipefail
 
           PACKAGE="New808coin-macOS-universal"
-          ZIP="New808coin-5.2.6.10-macOS-universal-unsigned.zip"
+          ZIP="New808coin-5.2.6.11-macOS-universal-unsigned.zip"
 
           ditto -c -k \
             --sequesterRsrc \
@@ -505,7 +505,7 @@ jobs:
         with:
           name: new808coin-macOS-universal-unsigned
           path: |
-            New808coin-5.2.6.10-macOS-universal-unsigned.zip
-            New808coin-5.2.6.10-macOS-universal-unsigned.zip.sha256
+            New808coin-5.2.6.11-macOS-universal-unsigned.zip
+            New808coin-5.2.6.11-macOS-universal-unsigned.zip.sha256
             New808coin-macOS-universal/runtime-libraries.txt
           if-no-files-found: error

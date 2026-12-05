@@ -150,7 +150,7 @@ jobs:
                 g++ --version
               } > diagnostics/ubuntu-18.04-environment.txt
 
-              PACKAGE="New808coin-5.2.6.10-Ubuntu-18.04-x86_64"
+              PACKAGE="New808coin-5.2.6.11-Ubuntu-18.04-x86_64"
 
               rm -rf "$PACKAGE"
               mkdir -p "$PACKAGE/bin"
@@ -232,12 +232,12 @@ jobs:
               test_command \
                 "$PACKAGE/bin/new808coind" \
                 "--version" \
-                "5.2.6.10"
+                "v5[.]2[.]6[.]11-GA"
 
               test_command \
                 "$PACKAGE/bin/new808coin-cli" \
                 "--version" \
-                "5.2.6.10"
+                "v5[.]2[.]6[.]11-GA"
 
               test_command \
                 "$PACKAGE/bin/new808coin-tx" \
@@ -248,7 +248,7 @@ jobs:
               test_command \
                 "$PACKAGE/new808coin-qt" \
                 "--version" \
-                "5.2.6.10"
+                "v5[.]2[.]6[.]11-GA"
 
               ARCHIVE="$PACKAGE.tar.gz"
 
@@ -271,7 +271,7 @@ jobs:
         with:
           name: new808coin-Ubuntu-18.04-x86_64
           path: |
-            New808coin-5.2.6.10-Ubuntu-18.04-x86_64.tar.gz
-            New808coin-5.2.6.10-Ubuntu-18.04-x86_64.tar.gz.sha256
-            New808coin-5.2.6.10-Ubuntu-18.04-x86_64/runtime-libraries.txt
+            New808coin-5.2.6.11-Ubuntu-18.04-x86_64.tar.gz
+            New808coin-5.2.6.11-Ubuntu-18.04-x86_64.tar.gz.sha256
+            New808coin-5.2.6.11-Ubuntu-18.04-x86_64/runtime-libraries.txt
           if-no-files-found: error
