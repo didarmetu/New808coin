@@ -392,7 +392,7 @@ void CMasternodePayments::ProcessMessageMasternodePayments(CNode* pfrom, std::st
             nHeight = chainActive.Tip()->nHeight;
         }
 
-        if (masternodePayments.mapMasternodePayeeVotes.count(winner.GetHash())) {
+        if (masternodePayments.HasWinningMasternode(winner.GetHash())) {
             LogPrint("mnpayments", "mnw - Already seen - %s bestHeight %d\n", winner.GetHash().ToString().c_str(), nHeight);
             masternodeSync.AddedMasternodeWinner(winner.GetHash());
             return;
@@ -511,6 +511,30 @@ bool CMasternodePayments::IsScheduled(CMasternode& mn, int nNotBlockHeight)
     }
 
     return false;
+}
+
+bool CMasternodePayments::HasWinningMasternode(
+    const uint256& hash) const
+{
+    LOCK(cs_mapMasternodePayeeVotes);
+
+    return mapMasternodePayeeVotes.count(hash) != 0;
+}
+
+bool CMasternodePayments::GetWinningMasternode(
+    const uint256& hash,
+    CMasternodePaymentWinner& winner) const
+{
+    LOCK(cs_mapMasternodePayeeVotes);
+
+    std::map<uint256, CMasternodePaymentWinner>::const_iterator it =
+        mapMasternodePayeeVotes.find(hash);
+
+    if (it == mapMasternodePayeeVotes.end())
+        return false;
+
+    winner = it->second;
+    return true;
 }
 
 bool CMasternodePayments::AddWinningMasternode(CMasternodePaymentWinner& winnerIn)
@@ -847,6 +871,8 @@ void CMasternodePayments::Sync(CNode* node, int nCountNeeded)
 
 std::string CMasternodePayments::ToString() const
 {
+    LOCK2(cs_mapMasternodePayeeVotes, cs_mapMasternodeBlocks);
+
     std::ostringstream info;
 
     info << "Votes: " << (int)mapMasternodePayeeVotes.size() << ", Blocks: " << (int)mapMasternodeBlocks.size();

@@ -280,12 +280,14 @@ int64_t CMasternode::GetLastPaid()
         }
         n++;
 
-        if (masternodePayments.mapMasternodeBlocks.count(BlockReading->nHeight)) {
-            /*
-                Search for this payee, with at least 2 votes. This will aid in consensus allowing the network
-                to converge on the same payees quickly, then keep the same schedule.
-            */
-            if (masternodePayments.mapMasternodeBlocks[BlockReading->nHeight].HasPayeeWithVotes(mnpayee, 2)) {
+        {
+            LOCK(cs_mapMasternodeBlocks);
+
+            std::map<int, CMasternodeBlockPayees>::iterator it =
+                masternodePayments.mapMasternodeBlocks.find(BlockReading->nHeight);
+
+            if (it != masternodePayments.mapMasternodeBlocks.end() &&
+                it->second.HasPayeeWithVotes(mnpayee, 2)) {
                 return BlockReading->nTime + nOffset;
             }
         }

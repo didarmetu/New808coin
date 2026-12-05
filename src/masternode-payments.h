@@ -261,7 +261,13 @@ public:
         LOCK2(cs_mapMasternodePayeeVotes, cs_mapMasternodeBlocks);
         mapMasternodeBlocks.clear();
         mapMasternodePayeeVotes.clear();
+        mapMasternodesLastVote.clear();
     }
+
+    bool HasWinningMasternode(const uint256& hash) const;
+    bool GetWinningMasternode(
+        const uint256& hash,
+        CMasternodePaymentWinner& winner) const;
 
     bool AddWinningMasternode(CMasternodePaymentWinner& winner);
     bool ProcessBlock(int nBlockHeight);
@@ -306,6 +312,8 @@ public:
     template <typename Stream, typename Operation>
     inline void SerializationOp(Stream& s, Operation ser_action, int nType, int nVersion)
     {
+        LOCK2(cs_mapMasternodePayeeVotes, cs_mapMasternodeBlocks);
+
         READWRITE(mapMasternodePayeeVotes);
         READWRITE(mapMasternodeBlocks);
     }
