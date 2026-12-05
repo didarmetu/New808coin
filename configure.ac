@@ -319,7 +319,7 @@ case $host in
          dnl Respect explicitly selected OpenSSL dependencies.
          openssl_prefix=""
          if test -z "$SSL_CFLAGS" && test -z "$CRYPTO_CFLAGS"; then
-           openssl_prefix=`$BREW --prefix openssl@1.0 2>/dev/null`
+           openssl_prefix=`$BREW --prefix openssl@3.5 2>/dev/null`
          fi
          bdb_prefix=`$BREW --prefix berkeley-db4 2>/dev/null`
          qt5_prefix=`$BREW --prefix qt5 2>/dev/null`
