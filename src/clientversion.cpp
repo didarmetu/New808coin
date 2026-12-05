@@ -75,7 +75,14 @@ const std::string CLIENT_NAME("New808coin Core");
 #endif
 #endif
 
-const std::string CLIENT_BUILD(BUILD_DESC CLIENT_VERSION_SUFFIX);
+// The declared client version is authoritative.
+#define N808_VERSION_BASE \
+    "v" STRINGIZE(CLIENT_VERSION_MAJOR) "." \
+    STRINGIZE(CLIENT_VERSION_MINOR) "." \
+    STRINGIZE(CLIENT_VERSION_REVISION) "." \
+    STRINGIZE(CLIENT_VERSION_BUILD)
+
+const std::string CLIENT_BUILD(N808_VERSION_BASE "-GA");
 const std::string CLIENT_DATE(BUILD_DATE);
 
 static std::string FormatVersion(int nVersion)
