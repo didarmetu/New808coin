@@ -31,15 +31,24 @@ def bctest(testDir, testObj, exeext):
 		print("OSError, Failed to execute " + execprog)
 		sys.exit(1)
 
-	if outputData and (outs[0] != outputData):
+	if outputData is not None and outs[0] != outputData:
 		print("Output data mismatch for " + outputFn)
+		print("Command:", repr(execrun))
+		print("Expected:", repr(outputData))
+		print("Actual:  ", repr(outs[0]))
+		print("Stderr:  ", repr(outs[1]))
+		print("Return code:", proc.returncode)
 		sys.exit(1)
 
 	wantRC = 0
 	if "return_code" in testObj:
 		wantRC = testObj['return_code']
 	if proc.returncode != wantRC:
-		print("Return code mismatch for " + outputFn)
+		print("Return code mismatch for " + str(outputFn))
+		print("Command:", repr(execrun))
+		print("Expected return code:", wantRC)
+		print("Actual return code:", proc.returncode)
+		print("Stderr:", repr(outs[1]))
 		sys.exit(1)
 
 def bctester(testDir, input_basename, buildenv):
