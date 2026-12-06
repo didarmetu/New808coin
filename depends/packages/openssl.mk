@@ -1,3 +1,35 @@
+ifeq ($(host_arch)_$(host_os),x86_64_mingw32)
+
+package=openssl
+$(package)_version=3.5.10
+$(package)_download_path=https://www.openssl.org/source
+$(package)_file_name=openssl-$($(package)_version).tar.gz
+$(package)_sha256_hash=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+
+define $(package)_set_vars
+  $(package)_config_opts=--prefix=$(host_prefix)
+  $(package)_config_opts+=--openssldir=$(host_prefix)/etc/ssl
+  $(package)_config_opts+=--libdir=lib
+  $(package)_config_opts+=no-shared no-tests no-module
+endef
+
+define $(package)_config_cmds
+  CC=gcc AR=ar RANLIB=ranlib \
+  perl Configure mingw64 \
+    --cross-compile-prefix=$(host)- \
+    $($(package)_config_opts)
+endef
+
+define $(package)_build_cmds
+  $(MAKE) build_libs
+endef
+
+define $(package)_stage_cmds
+  $(MAKE) DESTDIR=$($(package)_staging_dir) install_dev
+endef
+
+else
+
 package=openssl
 $(package)_version=1.0.1k
 $(package)_download_path=https://www.openssl.org/source
@@ -76,3 +108,5 @@ endef
 define $(package)_postprocess_cmds
   rm -rf share bin etc
 endef
+
+endif
