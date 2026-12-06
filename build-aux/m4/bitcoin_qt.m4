@@ -374,7 +374,21 @@ AC_DEFUN([_BITCOIN_QT_FIND_STATIC_PLUGINS],[
            [bitcoin_cv_need_platformsupport=yes],
            [bitcoin_cv_need_platformsupport=no])
          ])
-         if test x$bitcoin_cv_need_platformsupport = xyes; then
+         AC_CACHE_CHECK([for Qt >= 5.15], [bitcoin_cv_modern_windows_qt], [
+           AC_COMPILE_IFELSE([AC_LANG_PROGRAM(
+             [[#include <QtCore>]], [[
+             #if QT_VERSION < 0x050f00
+             #error Qt 5.15 required
+             #endif
+             ]])],
+             [bitcoin_cv_modern_windows_qt=yes],
+             [bitcoin_cv_modern_windows_qt=no])
+         ])
+
+         if test x$TARGET_OS = xwindows && test x$bitcoin_cv_modern_windows_qt = xyes; then
+           QT_LIBS="-lQt5EventDispatcherSupport -lQt5FontDatabaseSupport -lQt5ThemeSupport -lQt5WindowsUIAutomationSupport -lQt5AccessibilitySupport $QT_LIBS"
+           QT_LIBS="$QT_LIBS -lwtsapi32 -ldwmapi -limm32 -luxtheme -ldwrite -ld2d1 -ldxgi -lole32 -loleaut32 -luuid -lshlwapi -lsetupapi -lversion -lwinmm -lgdi32 -luser32 -ladvapi32 -lshell32 -lws2_32 -lcrypt32 -lbcrypt"
+         elif test x$bitcoin_cv_need_platformsupport = xyes; then
            BITCOIN_QT_CHECK(AC_CHECK_LIB([${QT_LIB_PREFIX}PlatformSupport],[main],,BITCOIN_QT_FAIL(lib$QT_LIB_PREFIXPlatformSupport not found)))
          fi
        fi

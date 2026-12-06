@@ -63,6 +63,7 @@ jobs:
           CONFIG_SITE="$PWD/depends/$HOST/share/config.site" \
             ./configure \
               --prefix=/ \
+              --with-gui=qt5 \
               --disable-tests
 
       - name: Compile Windows executables
@@ -78,7 +79,9 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: new808coin-windows-11-x86_64-diagnostics
-          path: windows-11-x86_64-build.log
+          path: |
+            windows-11-x86_64-build.log
+            config.log
           if-no-files-found: warn
 
       - name: Collect Windows package
