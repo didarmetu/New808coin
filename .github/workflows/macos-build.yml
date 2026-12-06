@@ -49,6 +49,7 @@ jobs:
               miniupnpc \
               qt@5 \
               webp \
+              brotli \
               qrencode \
               dylibbundler
             then
@@ -274,6 +275,53 @@ jobs:
           otool -L "$APP_FRAMEWORKS/libsharpyuv.0.dylib"
 
           echo "PASS: SharpYUV bundled."
+
+          # Bundle Brotli on both architectures because newer
+          # FreeType builds depend on Brotli decompression.
+          BROTLI_PREFIX="$(brew --prefix brotli)"
+
+          for LIB in libbrotlidec.1.dylib libbrotlicommon.1.dylib
+          do
+            SOURCE="$BROTLI_PREFIX/lib/$LIB"
+            TARGET="$APP_FRAMEWORKS/$LIB"
+
+            test -f "$SOURCE"
+
+            lipo "$SOURCE" -verify_arch "${{ matrix.arch }}"
+
+            cp -L "$SOURCE" "$TARGET"
+            chmod u+w "$TARGET"
+
+            install_name_tool \
+              -id "@executable_path/../Frameworks/$LIB" \
+              "$TARGET"
+          done
+
+          # Normalize the Brotli decoder's common-library dependency.
+          DECODER="$APP_FRAMEWORKS/libbrotlidec.1.dylib"
+
+          COMMON_REF="$(otool -L "$DECODER" | awk '
+            NR > 1 && $1 ~ /libbrotlicommon[.]1[.]dylib$/ {
+              print $1
+              exit
+            }
+          ')"
+
+          test -n "$COMMON_REF"
+
+          COMMON_TARGET="@executable_path/../Frameworks/libbrotlicommon.1.dylib"
+
+          if [ "$COMMON_REF" != "$COMMON_TARGET" ]; then
+            install_name_tool \
+              -change "$COMMON_REF" "$COMMON_TARGET" \
+              "$DECODER"
+          fi
+
+          otool -L "$APP_FRAMEWORKS/libbrotlidec.1.dylib"
+          otool -L "$APP_FRAMEWORKS/libbrotlicommon.1.dylib"
+
+          echo "PASS: Brotli decoder and common library bundled."
+
 
           # Bundle dependencies for all CLI executables in one pass.
           # Using -od separately would erase libraries copied by earlier passes.
