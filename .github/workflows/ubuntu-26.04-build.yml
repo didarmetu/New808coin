@@ -1,0 +1,365 @@
+name: Ubuntu 26.04 Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Ubuntu 26.04 x86_64
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Show build environment
+        run: |
+          uname -a
+          gcc --version
+          g++ --version
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libtool \
+            autotools-dev \
+            automake \
+            autoconf \
+            pkg-config \
+            curl \
+            file \
+            libssl-dev \
+            perl \
+            patchelf \
+            python3 \
+            libevent-dev \
+            libboost-system-dev \
+            libboost-filesystem-dev \
+            libboost-program-options-dev \
+            libboost-thread-dev \
+            libboost-chrono-dev \
+            libboost-test-dev \
+            libminiupnpc-dev \
+            libzmq3-dev \
+            qtbase5-dev \
+            qttools5-dev \
+            qttools5-dev-tools \
+            libprotobuf-dev \
+            protobuf-compiler \
+            libqrencode-dev
+
+      - name: Build OpenSSL 4.1.1
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          OPENSSL_VERSION="4.1.1"
+          OPENSSL_SOURCE="$RUNNER_TEMP/openssl-source"
+          OPENSSL_PREFIX="$RUNNER_TEMP/openssl411"
+
+          mkdir -p "$OPENSSL_SOURCE" "$OPENSSL_PREFIX"
+          cd "$OPENSSL_SOURCE"
+
+          ARCHIVE="openssl-$OPENSSL_VERSION.tar.gz"
+
+          curl --location --fail --retry 3 \
+            --output "$ARCHIVE" \
+            "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/$ARCHIVE"
+
+          echo "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62  $ARCHIVE" \
+            | sha256sum -c -
+
+          tar -xzf "$ARCHIVE"
+          cd "openssl-$OPENSSL_VERSION"
+
+          ./Configure linux-x86_64 \
+            --prefix="$OPENSSL_PREFIX" \
+            --openssldir=/etc/ssl \
+            --libdir=lib \
+            shared
+
+          make -j"$(nproc)"
+          make test
+          make install_sw
+
+          export LD_LIBRARY_PATH="$OPENSSL_PREFIX/lib"
+
+          "$OPENSSL_PREFIX/bin/openssl" version -a
+
+          "$OPENSSL_PREFIX/bin/openssl" version \
+            | grep -E '^OpenSSL 4[.]1[.]1 '
+
+          echo "OPENSSL_PREFIX=$OPENSSL_PREFIX" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$OPENSSL_PREFIX/lib" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$OPENSSL_PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - name: Build Berkeley DB 4.8
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BDB_SOURCE="$RUNNER_TEMP/bdb-source"
+          BDB_PREFIX="$RUNNER_TEMP/bdb48"
+
+          mkdir -p "$BDB_SOURCE" "$BDB_PREFIX"
+          cd "$BDB_SOURCE"
+
+          curl --location --fail \
+            --output db-4.8.30.NC.tar.gz \
+            https://download.oracle.com/berkeley-db/db-4.8.30.NC.tar.gz
+
+          echo \
+            "12edc0df75bf9abd7f82f821795bcee50f42cb2e5f76a6a281b85732798364ef  db-4.8.30.NC.tar.gz" \
+            | sha256sum -c -
+
+          tar -xzf db-4.8.30.NC.tar.gz
+          cd db-4.8.30.NC
+
+          sed -i \
+            's/__atomic_compare_exchange/__atomic_compare_exchange_db/g' \
+            dbinc/atomic.h
+
+          sed -i \
+            's/atomic_init/atomic_init_db/g' \
+            dbinc/atomic.h \
+            mp/mp_region.c \
+            mp/mp_mvcc.c \
+            mp/mp_fget.c \
+            mutex/mut_method.c \
+            mutex/mut_tas.c
+
+          cd build_unix
+
+          CFLAGS="-Wno-error=implicit-function-declaration" \
+            ../dist/configure \
+              --prefix="$BDB_PREFIX" \
+              --enable-cxx \
+              --disable-shared \
+              --with-pic \
+              --disable-replication
+
+          make -j"$(nproc)"
+          make install
+
+      - name: Generate build system
+        run: ./autogen.sh
+
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BDB_PREFIX="$RUNNER_TEMP/bdb48"
+
+          pkg-config --modversion openssl
+          test "$(pkg-config --modversion openssl)" = "4.1.1"
+
+          CPPFLAGS="-I$OPENSSL_PREFIX/include -I$BDB_PREFIX/include" \
+          LDFLAGS="-L$OPENSSL_PREFIX/lib -L$BDB_PREFIX/lib" \
+          SSL_CFLAGS="-I$OPENSSL_PREFIX/include" \
+          CRYPTO_CFLAGS="-I$OPENSSL_PREFIX/include" \
+          SSL_LIBS="-L$OPENSSL_PREFIX/lib -lssl" \
+          CRYPTO_LIBS="-L$OPENSSL_PREFIX/lib -lcrypto" \
+            ./configure \
+              --enable-tests \
+              --with-gui=qt5 \
+              --with-miniupnpc
+
+      - name: Compile
+        shell: bash
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" V=1 2>&1 \
+            | tee ubuntu-26.04-build.log
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: new808coin-ubuntu-26.04-diagnostics
+          path: ubuntu-26.04-build.log
+          if-no-files-found: error
+
+      - name: Run automated tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export QT_QPA_PLATFORM=offscreen
+          make check 2>&1 | tee ubuntu-26.04-tests.log
+
+      - name: Create Ubuntu package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-5.2.6.11-Ubuntu-26.04-x86_64"
+
+          mkdir -p "$PACKAGE/bin"
+
+          cp src/new808coind "$PACKAGE/bin/"
+          cp src/new808coin-cli "$PACKAGE/bin/"
+          cp src/new808coin-tx "$PACKAGE/bin/"
+          cp src/qt/new808coin-qt "$PACKAGE/"
+
+          chmod +x \
+            "$PACKAGE/bin/new808coind" \
+            "$PACKAGE/bin/new808coin-cli" \
+            "$PACKAGE/bin/new808coin-tx" \
+            "$PACKAGE/new808coin-qt"
+
+          strip --strip-unneeded \
+            "$PACKAGE/bin/new808coind" \
+            "$PACKAGE/bin/new808coin-cli" \
+            "$PACKAGE/bin/new808coin-tx" \
+            "$PACKAGE/new808coin-qt"
+
+      - name: Bundle OpenSSL 4.1.1 runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-5.2.6.11-Ubuntu-26.04-x86_64"
+
+          mkdir -p "$PACKAGE/lib"
+
+          cp -L "$OPENSSL_PREFIX/lib/libssl.so.4" \
+            "$PACKAGE/lib/"
+
+          cp -L "$OPENSSL_PREFIX/lib/libcrypto.so.4" \
+            "$PACKAGE/lib/"
+
+          patchelf --set-rpath '$ORIGIN' \
+            "$PACKAGE/lib/libssl.so.4"
+
+          for binary in "$PACKAGE/bin/"*; do
+            patchelf --set-rpath '$ORIGIN/../lib' "$binary"
+          done
+
+          patchelf --set-rpath '$ORIGIN/lib' \
+            "$PACKAGE/new808coin-qt"
+
+          echo "========== VERIFY PACKAGED OPENSSL =========="
+
+          for binary in \
+            "$PACKAGE/bin/new808coind" \
+            "$PACKAGE/bin/new808coin-cli" \
+            "$PACKAGE/new808coin-qt"
+          do
+            REPORT="$(env -u LD_LIBRARY_PATH ldd "$binary")"
+            echo "$REPORT"
+
+            grep -F 'libcrypto.so.4' <<< "$REPORT"
+            grep -F "$PACKAGE/" <<< "$REPORT"
+
+            if grep -q 'not found' <<< "$REPORT"; then
+              exit 1
+            fi
+          done
+
+      - name: Audit runtime libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-5.2.6.11-Ubuntu-26.04-x86_64"
+          REPORT="$PACKAGE/runtime-libraries.txt"
+          : > "$REPORT"
+
+          for binary in \
+            "$PACKAGE/bin/new808coind" \
+            "$PACKAGE/bin/new808coin-cli" \
+            "$PACKAGE/bin/new808coin-tx" \
+            "$PACKAGE/new808coin-qt"
+          do
+            {
+              echo "===== $binary ====="
+              file "$binary"
+              env -u LD_LIBRARY_PATH ldd "$binary"
+              echo
+            } >> "$REPORT"
+          done
+
+          cat "$REPORT"
+
+          if grep -q "not found" "$REPORT"; then
+            echo "::error::A required Ubuntu library is missing."
+            exit 1
+          fi
+
+      - name: Test executables
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-5.2.6.11-Ubuntu-26.04-x86_64"
+
+          test_command() {
+            binary="$1"
+            argument="$2"
+            expected="$3"
+            status=0
+
+            if output=$(env -u LD_LIBRARY_PATH "$binary" "$argument" 2>&1); then
+              status=0
+            else
+              status=$?
+            fi
+
+            echo "$output"
+
+            if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+              echo "::error::$binary exited with status $status"
+              return "$status"
+            fi
+
+            if ! grep -Eqi "$expected" <<< "$output"; then
+              echo "::error::$binary did not produce expected output"
+              return 1
+            fi
+          }
+
+          test_command \
+            "$PACKAGE/bin/new808coind" \
+            "--version" \
+            "v5[.]2[.]6[.]11-GA"
+
+          test_command \
+            "$PACKAGE/bin/new808coin-cli" \
+            "--version" \
+            "v5[.]2[.]6[.]11-GA"
+
+          test_command \
+            "$PACKAGE/bin/new808coin-tx" \
+            "-?" \
+            "usage|new808coin-tx"
+
+          QT_QPA_PLATFORM=offscreen \
+            test_command \
+              "$PACKAGE/new808coin-qt" \
+              "--version" \
+              "v5[.]2[.]6[.]11-GA"
+
+      - name: Create archive and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-5.2.6.11-Ubuntu-26.04-x86_64"
+          ARCHIVE="$PACKAGE.tar.gz"
+
+          tar -czf "$ARCHIVE" "$PACKAGE"
+          sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+
+          cat "$ARCHIVE.sha256"
+
+      - name: Upload Ubuntu package
+        uses: actions/upload-artifact@v5
+        with:
+          name: new808coin-Ubuntu-26.04-x86_64
+          path: |
+            New808coin-5.2.6.11-Ubuntu-26.04-x86_64.tar.gz
+            New808coin-5.2.6.11-Ubuntu-26.04-x86_64.tar.gz.sha256
+            New808coin-5.2.6.11-Ubuntu-26.04-x86_64/runtime-libraries.txt
+          if-no-files-found: error
