@@ -30,22 +30,76 @@ jobs:
           brew --version
 
       - name: Install dependencies
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew update
-          brew install \
-            autoconf \
-            automake \
-            libtool \
-            pkg-config \
-            boost \
-            openssl@3.5 \
-            libevent \
-            zeromq \
-            miniupnpc \
-            qt@5 \
-            protobuf@21 \
-            qrencode \
-            dylibbundler
+          set -euo pipefail
+
+          for attempt in 1 2 3; do
+            if brew install \
+              autoconf \
+              automake \
+              libtool \
+              pkg-config \
+              boost \
+              openssl@3.5 \
+              libevent \
+              zeromq \
+              miniupnpc \
+              qt@5 \
+              qrencode \
+              dylibbundler
+            then
+              break
+            fi
+
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Homebrew dependency installation failed."
+              exit 1
+            fi
+
+            sleep 30
+          done
+
+      - name: Build Protobuf 3.21.12
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PROTOBUF_SOURCE="$RUNNER_TEMP/protobuf-source"
+          PROTOBUF_PREFIX="$RUNNER_TEMP/protobuf21"
+
+          mkdir -p "$PROTOBUF_SOURCE" "$PROTOBUF_PREFIX"
+          cd "$PROTOBUF_SOURCE"
+
+          curl --fail --location --retry 3 \
+            --output protobuf-cpp-3.21.12.tar.gz \
+            https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protobuf-cpp-3.21.12.tar.gz
+
+          echo "4eab9b524aa5913c6fffb20b2a8abf5ef7f95a80bc0701f3a6dbb4c607f73460  protobuf-cpp-3.21.12.tar.gz" \
+            | shasum -a 256 -c -
+
+          tar -xzf protobuf-cpp-3.21.12.tar.gz
+          cd protobuf-3.21.12
+
+          MACOSX_DEPLOYMENT_TARGET=15.0 \
+          CXXFLAGS="-O2 -std=c++11" \
+            ./configure \
+              --prefix="$PROTOBUF_PREFIX" \
+              --disable-shared \
+              --enable-static \
+              --with-pic
+
+          make -j"$(sysctl -n hw.logicalcpu)"
+          make install
+
+          "$PROTOBUF_PREFIX/bin/protoc" --version
+
+          test -f "$PROTOBUF_PREFIX/lib/libprotobuf.a"
+          test -f "$PROTOBUF_PREFIX/include/google/protobuf/message.h"
+
+          echo "PASS: Protobuf 3.21.12 installed."
 
       - name: Build Berkeley DB 4.8
         run: |
@@ -78,7 +132,7 @@ jobs:
           BREW_PREFIX="$(brew --prefix)"
           QT_PREFIX="$(brew --prefix qt@5)"
           OPENSSL_PREFIX="$(brew --prefix openssl@3.5)"
-          PROTOBUF_PREFIX="$(brew --prefix protobuf@21)"
+          PROTOBUF_PREFIX="$RUNNER_TEMP/protobuf21"
           BDB_PREFIX="$RUNNER_TEMP/bdb48"
 
           echo "$QT_PREFIX/bin" >> "$GITHUB_PATH"
@@ -114,11 +168,13 @@ jobs:
 
       - name: Upload compile diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: new808coin-macos-${{ matrix.arch }}-diagnostics
-          path: macos-${{ matrix.arch }}-build.log
-          if-no-files-found: error
+          path: |
+            macos-${{ matrix.arch }}-build.log
+            config.log
+          if-no-files-found: warn
 
       - name: Stop after compile failure
         if: steps.compile.outputs.status != '0'
@@ -136,7 +192,7 @@ jobs:
           set -euo pipefail
 
           STAGE="macos-${{ matrix.arch }}"
-          APP="$STAGE/New808coin-Qt.app"
+          APP="$STAGE/New808coin.app"
           APP_MACOS="$APP/Contents/MacOS"
           APP_FRAMEWORKS="$APP/Contents/Frameworks"
           PLIST="$APP/Contents/Info.plist"
@@ -160,7 +216,7 @@ jobs:
 
           plutil -create xml1 "$PLIST"
           plutil -insert CFBundleName \
-            -string "New808coin-Qt" "$PLIST"
+            -string "New808coin" "$PLIST"
           plutil -insert CFBundleDisplayName \
             -string "New808coin" "$PLIST"
           plutil -insert CFBundleExecutable \
@@ -263,7 +319,7 @@ jobs:
             "$STAGE.zip"
 
       - name: Upload architecture build
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: new808coin-macos-${{ matrix.arch }}
           path: macos-${{ matrix.arch }}.zip
@@ -276,13 +332,13 @@ jobs:
 
     steps:
       - name: Download arm64 package
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v6
         with:
           name: new808coin-macos-arm64
           path: architecture/arm64
 
       - name: Download x86_64 package
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v6
         with:
           name: new808coin-macos-x86_64
           path: architecture/x86_64
@@ -356,7 +412,7 @@ jobs:
             "$PACKAGE/bin/new808coind"
             "$PACKAGE/bin/new808coin-cli"
             "$PACKAGE/bin/new808coin-tx"
-            "$PACKAGE/New808coin-Qt.app/Contents/MacOS/new808coin-qt"
+            "$PACKAGE/New808coin.app/Contents/MacOS/new808coin-qt"
           )
 
           for binary in "${binaries[@]}"; do
@@ -405,7 +461,7 @@ jobs:
           set -euo pipefail
 
           PACKAGE="New808coin-macOS-universal"
-          APP="$PACKAGE/New808coin-Qt.app"
+          APP="$PACKAGE/New808coin.app"
 
           # Sign standalone command-line binaries.
           for binary in \
@@ -479,9 +535,75 @@ jobs:
             "usage|new808coin-tx"
 
           test_command \
-            "$PACKAGE/New808coin-Qt.app/Contents/MacOS/new808coin-qt" \
+            "$PACKAGE/New808coin.app/Contents/MacOS/new808coin-qt" \
             "--version" \
             "v5[.]2[.]6[.]11-GA"
+
+      - name: Create New808coin DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-macOS-universal"
+          APP="$PACKAGE/New808coin.app"
+          DMG_ROOT="$RUNNER_TEMP/new808coin-dmg"
+
+          test -d "$APP"
+          test -x "$APP/Contents/MacOS/new808coin-qt"
+
+          codesign --verify --deep --strict "$APP"
+
+          mkdir -p "$DMG_ROOT"
+
+          ditto "$APP" "$DMG_ROOT/New808coin.app"
+          ln -s /Applications "$DMG_ROOT/Applications"
+
+          hdiutil create \
+            -volname "New808coin" \
+            -srcfolder "$DMG_ROOT" \
+            -ov \
+            -format UDZO \
+            New808coin.dmg
+
+          hdiutil verify New808coin.dmg
+
+          shasum -a 256 New808coin.dmg > New808coin.dmg.sha256
+          cat New808coin.dmg.sha256
+
+      - name: Create New808coin app archive
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP="New808coin-macOS-universal/New808coin.app"
+
+          test -x "$APP/Contents/MacOS/new808coin-qt"
+
+          ditto -c -k \
+            --sequesterRsrc \
+            --keepParent \
+            "$APP" \
+            New808coin.app.zip
+
+          shasum -a 256 New808coin.app.zip > New808coin.app.zip.sha256
+
+      - name: Upload New808coin app
+        uses: actions/upload-artifact@v6
+        with:
+          name: New808coin.app
+          path: |
+            New808coin.app.zip
+            New808coin.app.zip.sha256
+          if-no-files-found: error
+
+      - name: Upload New808coin DMG
+        uses: actions/upload-artifact@v6
+        with:
+          name: New808coin.dmg
+          path: |
+            New808coin.dmg
+            New808coin.dmg.sha256
+          if-no-files-found: error
 
       - name: Create final ZIP
         shell: bash
@@ -501,7 +623,7 @@ jobs:
           cat "$ZIP.sha256"
 
       - name: Upload portable universal package
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: new808coin-macOS-universal-unsigned
           path: |
