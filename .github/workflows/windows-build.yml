@@ -79,7 +79,7 @@ jobs:
         with:
           name: new808coin-windows-11-x86_64-diagnostics
           path: windows-11-x86_64-build.log
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Collect Windows package
         shell: bash
