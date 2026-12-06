@@ -387,7 +387,10 @@ AC_DEFUN([_BITCOIN_QT_FIND_STATIC_PLUGINS],[
 
          if test x$TARGET_OS = xwindows && test x$bitcoin_cv_modern_windows_qt = xyes; then
            QT_LIBS="-lQt5EventDispatcherSupport -lQt5FontDatabaseSupport -lQt5ThemeSupport -lQt5WindowsUIAutomationSupport -lQt5AccessibilitySupport $QT_LIBS"
-           QT_LIBS="$QT_LIBS -lwtsapi32 -ldwmapi -limm32 -luxtheme -ldwrite -ld2d1 -ldxgi -lole32 -loleaut32 -luuid -lshlwapi -lsetupapi -lversion -lwinmm -lgdi32 -luser32 -ladvapi32 -lshell32 -lws2_32 -lcrypt32 -lbcrypt"
+           dnl Qt 5.15 bundled static dependencies.
+           QT_LIBS="$QT_LIBS -lqtlibpng -lqtharfbuzz -lqtpcre2 -lz"
+           dnl Windows system dependencies required by static Qt.
+           QT_LIBS="$QT_LIBS -lwtsapi32 -ldwmapi -limm32 -luxtheme -ldwrite -ld2d1 -ldxgi -lole32 -loleaut32 -luuid -lshlwapi -lsetupapi -lversion -lwinmm -lgdi32 -luser32 -ladvapi32 -lshell32 -lws2_32 -lcrypt32 -lbcrypt -luserenv -lnetapi32"
          elif test x$bitcoin_cv_need_platformsupport = xyes; then
            BITCOIN_QT_CHECK(AC_CHECK_LIB([${QT_LIB_PREFIX}PlatformSupport],[main],,BITCOIN_QT_FAIL(lib$QT_LIB_PREFIXPlatformSupport not found)))
          fi
