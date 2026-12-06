@@ -48,6 +48,7 @@ jobs:
               zeromq \
               miniupnpc \
               qt@5 \
+              webp \
               qrencode \
               dylibbundler
             then
@@ -253,6 +254,27 @@ jobs:
             -always-overwrite \
             -verbose=2
 
+          # Bundle SharpYUV required by Qt WebP and TIFF plugins.
+          WEBP_PREFIX="$(brew --prefix webp)"
+          SHARPYUV="$WEBP_PREFIX/lib/libsharpyuv.0.dylib"
+
+          test -f "$SHARPYUV"
+
+          lipo "$SHARPYUV" -verify_arch "${{ matrix.arch }}"
+
+          cp -L "$SHARPYUV" \
+            "$APP_FRAMEWORKS/libsharpyuv.0.dylib"
+
+          chmod u+w "$APP_FRAMEWORKS/libsharpyuv.0.dylib"
+
+          install_name_tool \
+            -id '@rpath/libsharpyuv.0.dylib' \
+            "$APP_FRAMEWORKS/libsharpyuv.0.dylib"
+
+          otool -L "$APP_FRAMEWORKS/libsharpyuv.0.dylib"
+
+          echo "PASS: SharpYUV bundled."
+
           # Bundle dependencies for all CLI executables in one pass.
           # Using -od separately would erase libraries copied by earlier passes.
           dylibbundler \
@@ -425,6 +447,27 @@ jobs:
             grep -qw x86_64 <<< "$architectures"
           done
 
+      - name: Verify all universal runtime architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-macOS-universal"
+
+          while IFS= read -r -d '' candidate; do
+            if file "$candidate" | grep -q "Mach-O"; then
+              echo "Checking: $candidate"
+
+              if ! lipo "$candidate" -verify_arch arm64 x86_64; then
+                echo "::error::Missing universal architecture: $candidate"
+                lipo -info "$candidate"
+                exit 1
+              fi
+            fi
+          done < <(find "$PACKAGE" -type f -print0)
+
+          echo "PASS: All Mach-O files contain both architectures."
+
       - name: Audit complete universal package
         shell: bash
         run: |
@@ -534,6 +577,7 @@ jobs:
             "-?" \
             "usage|new808coin-tx"
 
+          QT_DEBUG_PLUGINS=1 \
           test_command \
             "$PACKAGE/New808coin.app/Contents/MacOS/new808coin-qt" \
             "--version" \
