@@ -341,6 +341,27 @@ jobs:
               "--version" \
               "v5[.]2[.]6[.]11-GA"
 
+      - name: Include runtime dependency installer
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-5.2.6.11-Ubuntu-26.04-x86_64"
+
+          cp contrib/ubuntu-26.04/install-dependencies.sh "$PACKAGE/"
+          cp contrib/ubuntu-26.04/README.txt "$PACKAGE/"
+          cp COPYING "$PACKAGE/"
+
+          chmod +x "$PACKAGE/install-dependencies.sh"
+
+          bash -n "$PACKAGE/install-dependencies.sh"
+
+          echo "========== VERIFY RUNTIME PACKAGE AVAILABILITY =========="
+
+          bash "$PACKAGE/install-dependencies.sh"
+
+          echo "PASS: Runtime dependency installer included."
+
       - name: Create archive and checksum
         shell: bash
         run: |

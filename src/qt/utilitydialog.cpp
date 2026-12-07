@@ -59,14 +59,19 @@ HelpMessageDialog::HelpMessageDialog(QWidget* parent, bool about) : QDialog(pare
                "blockchain validation and network services.");
 
         const QString releaseHeading =
-            tr("What's new in v5.2.6.10");
+            tr("What's new in v5.2.6.11-GA");
 
         const QString releaseText =
-            tr("&bull; New reward schedule activates at block 1,000,001<br>"
-               "&bull; Maximum supply capped at 21,000,000 N808<br>"
-               "&bull; Rewards: 85% masternodes / 15% PoS<br>"
-               "&bull; Halving every 100,000 blocks with a 0.00000020 N808 floor<br>"
-               "&bull; Protocol 70966 plus network, security and Qt improvements");
+            tr("&bull; Improved blockchain synchronization and historical checkpoints<br>"
+               "&bull; Refreshed mainnet seed nodes and default peer configuration<br>"
+               "&bull; Improved masternode payment validation and thread safety<br>"
+               "&bull; Improved wallet maintenance and rescan handling<br>"
+               "&bull; Modernized Windows OpenSSL, Boost and Qt dependencies<br>"
+               "&bull; Added Ubuntu 26.04 support with OpenSSL 4.1.1<br>"
+               "&bull; Preserved Ubuntu 18.04 backward compatibility<br>"
+               "&bull; Added macOS Universal application and DMG packaging<br>"
+               "&bull; Improved cross-platform OpenSSL compatibility<br>"
+               "&bull; Network protocol 70966 preserved");
 
         const QString upstreamText =
             tr("Based on Bitcoin Core, Dash Core and PIVX Core.");
@@ -85,11 +90,16 @@ HelpMessageDialog::HelpMessageDialog(QWidget* parent, bool about) : QDialog(pare
                "staking and masternodes. New808coin Core provides the full-node wallet, "
                "blockchain validation and network services.") + "\n\n" +
             releaseHeading + "\n\n" +
-            tr("- New reward schedule activates at block 1,000,001\n"
-               "- Maximum supply capped at 21,000,000 N808\n"
-               "- Rewards: 85% masternodes / 15% PoS\n"
-               "- Halving every 100,000 blocks with a 0.00000020 N808 floor\n"
-               "- Protocol 70966 plus network, security and Qt improvements") +
+            tr("- Improved blockchain synchronization and historical checkpoints\n"
+               "- Refreshed mainnet seed nodes and default peer configuration\n"
+               "- Improved masternode payment validation and thread safety\n"
+               "- Improved wallet maintenance and rescan handling\n"
+               "- Modernized Windows OpenSSL, Boost and Qt dependencies\n"
+               "- Added Ubuntu 26.04 support with OpenSSL 4.1.1\n"
+               "- Preserved Ubuntu 18.04 backward compatibility\n"
+               "- Added macOS Universal application and DMG packaging\n"
+               "- Improved cross-platform OpenSSL compatibility\n"
+               "- Network protocol 70966 preserved") +
             "\n\n" +
             upstreamText + "\n\n" +
             licenseText + "\n\n" +
