@@ -116,6 +116,7 @@ jobs:
               make install
 
               cd /workspace
+    git config --global --add safe.directory /workspace
 
               set -o pipefail
               ./autogen.sh \
