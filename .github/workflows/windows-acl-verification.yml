@@ -286,7 +286,33 @@ jobs:
 
               Write-Host "PASS: Isolated regtest verified."
 
-              $path = Join-Path $root $filename
+              $candidates = @(
+                (Join-Path $root $filename)
+                (Join-Path (Join-Path $root "regtest") $filename)
+              )
+
+              $found = @(
+                $candidates | Where-Object {
+                  Test-Path -LiteralPath $_ -PathType Leaf
+                }
+              )
+
+              if ($found.Count -ne 1) {
+                Write-Host "Configuration discovery diagnostics:"
+
+                Get-ChildItem -LiteralPath $root -Recurse -File |
+                  Where-Object {
+                    $_.Name -eq "masternode.conf" -or
+                    $_.Name -eq "multimaster.conf"
+                  } |
+                  Select-Object -ExpandProperty FullName
+
+                throw "Expected exactly one configuration file."
+              }
+
+              $path = $found[0]
+
+              Write-Host "Configuration located: $path"
 
               $before = Assert-SecureAcl $path
 
