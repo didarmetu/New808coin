@@ -2,6 +2,11 @@ name: Windows Native ACL Verification
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - development-5.2.6.11
+    paths:
+      - '.github/workflows/windows-acl-verification.yml'
 
 permissions:
   contents: read
