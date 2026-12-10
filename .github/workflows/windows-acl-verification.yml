@@ -1,0 +1,344 @@
+name: Windows Native ACL Verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    name: Verify existing Windows release
+    runs-on: windows-2025
+    timeout-minutes: 15
+
+    steps:
+      - name: Download existing release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: new808coin-Windows-11-x86_64
+          run-id: 48608863929
+          github-token: ${{ github.token }}
+          path: downloaded
+
+      - name: Verify and extract release package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $name = "New808coin-5.2.6.11-Windows-11-x86_64.zip"
+
+          $zip = Get-ChildItem downloaded -Recurse -File |
+            Where-Object Name -eq $name |
+            Select-Object -First 1
+
+          if (-not $zip) {
+            throw "Windows release package not found."
+          }
+
+          $checksum = "$($zip.FullName).sha256"
+
+          $expected = (
+            (Get-Content $checksum -Raw).Trim() -split '\s+'
+          )[0].ToLower()
+
+          $actual = (
+            Get-FileHash $zip.FullName -Algorithm SHA256
+          ).Hash.ToLower()
+
+          if ($actual -ne $expected) {
+            throw "SHA256 mismatch."
+          }
+
+          Write-Host "PASS: Original package checksum."
+
+          Expand-Archive $zip.FullName -DestinationPath extracted
+
+          $records = @(
+            Get-ChildItem extracted -Recurse -File `
+              -Filter SOURCE_COMMIT.txt
+          )
+
+          if ($records.Count -eq 0) {
+            throw "Source metadata missing."
+          }
+
+          foreach ($record in $records) {
+            $commit = (Get-Content $record.FullName -Raw).Trim()
+
+            if ($commit -ne "0e7511ba970145a2b0759f106b56aedb108a44dc") {
+              throw "Unexpected source commit."
+            }
+          }
+
+          Write-Host "PASS: Original build commit verified."
+
+      - name: Native Windows ACL verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $daemon = Get-ChildItem extracted -Recurse -File `
+            -Filter new808coind.exe |
+            Select-Object -First 1
+
+          $cli = Get-ChildItem extracted -Recurse -File `
+            -Filter new808coin-cli.exe |
+            Select-Object -First 1
+
+          if (-not $daemon -or -not $cli) {
+            throw "Required executables not found."
+          }
+
+          $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+          $ownerSid = $identity.User.Value
+
+          Write-Host "Runner identity: $($identity.Name)"
+          Write-Host "Runner SID: $ownerSid"
+
+          function Assert-SecureAcl {
+            param([string]$Path)
+
+            if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+              throw "Configuration file missing: $Path"
+            }
+
+            $acl = Get-Acl -LiteralPath $Path
+
+            Write-Host "Checking ACL: $Path"
+
+            if (-not $acl.AreAccessRulesProtected) {
+              throw "ACL inheritance is not disabled."
+            }
+
+            $fileOwner = $acl.GetOwner(
+              [System.Security.Principal.SecurityIdentifier]
+            ).Value
+
+            $allowed = @(
+              $ownerSid,
+              $fileOwner,
+              "S-1-3-4",
+              "S-1-5-18",
+              "S-1-5-32-544"
+            )
+
+            $rules = $acl.GetAccessRules(
+              $true,
+              $true,
+              [System.Security.Principal.SecurityIdentifier]
+            )
+
+            $ownerAccess = $false
+            $systemAccess = $false
+            $adminAccess = $false
+
+            foreach ($rule in $rules) {
+              $sid = $rule.IdentityReference.Value
+
+              Write-Host "$sid $($rule.AccessControlType) $($rule.FileSystemRights)"
+
+              if ($rule.IsInherited) {
+                throw "Unexpected inherited access rule."
+              }
+
+              if ($rule.AccessControlType -eq "Allow") {
+                if ($sid -notin $allowed) {
+                  throw "Unexpected allowed principal: $sid"
+                }
+
+                $full = [System.Security.AccessControl.FileSystemRights]::FullControl
+
+                if (($rule.FileSystemRights -band $full) -eq $full) {
+                  if ($sid -in @($ownerSid, $fileOwner, "S-1-3-4")) {
+                    $ownerAccess = $true
+                  }
+
+                  if ($sid -eq "S-1-5-18") {
+                    $systemAccess = $true
+                  }
+
+                  if ($sid -eq "S-1-5-32-544") {
+                    $adminAccess = $true
+                  }
+                }
+              }
+            }
+
+            if (-not ($ownerAccess -and $systemAccess -and $adminAccess)) {
+              throw "Expected full-control permissions missing."
+            }
+
+            Write-Host "PASS: Protected configuration ACL."
+
+            return $acl.Sddl
+          }
+
+          function Test-Node {
+            param(
+              [string]$Mode,
+              [int]$Port
+            )
+
+            $root = Join-Path $env:RUNNER_TEMP (
+              "n808-acl-" + $Mode + "-" + [guid]::NewGuid()
+            )
+
+            New-Item -ItemType Directory -Path $root | Out-Null
+
+            $password = [guid]::NewGuid().ToString("N")
+
+            $config = @(
+              "regtest=1"
+              "server=1"
+              "listen=0"
+              "connect=0"
+              "dnsseed=0"
+              "discover=0"
+              "upnp=0"
+              "staking=0"
+              "txindex=1"
+              "rpcbind=127.0.0.1"
+              "rpcallowip=127.0.0.1"
+              "rpcuser=n808acltest"
+              "rpcpassword=$password"
+              "rpcport=$Port"
+            )
+
+            if ($Mode -eq "host") {
+              $config += "multimaster=1"
+              $config += "disablewallet=1"
+
+              $filename = "multimaster.conf"
+              $reload = "multimasterreload"
+            }
+            else {
+              $filename = "masternode.conf"
+              $reload = "masternodereload"
+            }
+
+            $config | Set-Content `
+              -LiteralPath (Join-Path $root "new808coin.conf") `
+              -Encoding ascii
+
+            $arguments = @(
+              "-datadir=`"$root`""
+              "-regtest"
+              "-rpcport=$Port"
+            )
+
+            $process = $null
+
+            try {
+              $process = Start-Process `
+                -FilePath $daemon.FullName `
+                -ArgumentList $arguments `
+                -WorkingDirectory $daemon.DirectoryName `
+                -RedirectStandardOutput (Join-Path $root "stdout.log") `
+                -RedirectStandardError (Join-Path $root "stderr.log") `
+                -PassThru
+
+              $ready = $false
+
+              for ($i = 0; $i -lt 90; $i++) {
+                $process.Refresh()
+
+                if ($process.HasExited) {
+                  throw "Daemon exited during startup."
+                }
+
+                $result = & $cli.FullName `
+                  "-datadir=$root" `
+                  "-regtest" `
+                  "-rpcport=$Port" `
+                  getblockcount 2>$null
+
+                if ($LASTEXITCODE -eq 0) {
+                  $ready = $true
+                  break
+                }
+
+                Start-Sleep -Seconds 2
+              }
+
+              if (-not $ready) {
+                throw "RPC startup timeout."
+              }
+
+              Write-Host "PASS: Native $Mode daemon ready."
+
+              $genesis = & $cli.FullName `
+                "-datadir=$root" `
+                "-regtest" `
+                "-rpcport=$Port" `
+                getblockhash 0
+
+              if ($LASTEXITCODE -ne 0 -or
+                  "$genesis".Trim() -ne "105f4e846983f31e91dcbe77cb114308a51f37113209b1808c80cf437d180e8a") {
+                throw "Unexpected test network."
+              }
+
+              Write-Host "PASS: Isolated regtest verified."
+
+              $path = Join-Path $root $filename
+
+              $before = Assert-SecureAcl $path
+
+              $result = & $cli.FullName `
+                "-datadir=$root" `
+                "-regtest" `
+                "-rpcport=$Port" `
+                $reload
+
+              if ($LASTEXITCODE -ne 0) {
+                throw "Configuration reload failed."
+              }
+
+              $after = Assert-SecureAcl $path
+
+              if ($before -ne $after) {
+                throw "Configuration ACL changed after reload."
+              }
+
+              Write-Host "PASS: Configuration ACL preserved after reload."
+
+              & $cli.FullName `
+                "-datadir=$root" `
+                "-regtest" `
+                "-rpcport=$Port" stop
+
+              if ($LASTEXITCODE -ne 0) {
+                throw "Shutdown RPC failed."
+              }
+
+              if (-not $process.WaitForExit(60000)) {
+                throw "Graceful shutdown timed out."
+              }
+
+              if ($process.ExitCode -ne 0) {
+                throw "Daemon exited unsuccessfully."
+              }
+
+              Write-Host "PASS: Graceful $Mode shutdown."
+            }
+            finally {
+              if ($process -and -not $process.HasExited) {
+                Stop-Process -Id $process.Id -Force
+                $process.WaitForExit()
+              }
+
+              Write-Host "Isolated test directory: $root"
+            }
+          }
+
+          Test-Node -Mode controller -Port 56191
+          Test-Node -Mode host -Port 56192
+
+          Write-Host "========================================"
+          Write-Host "PASS: Native Windows ACL verification."
+          Write-Host "PASS: Controller configuration security."
+          Write-Host "PASS: MultiMaster configuration security."
+          Write-Host "PASS: Reload permission preservation."
+          Write-Host "No packages rebuilt."
+          Write-Host "========================================"
