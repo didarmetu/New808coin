@@ -80,7 +80,8 @@ static const Checkpoints::CCheckpointData dataTestnet = {
     250};
 
 static Checkpoints::MapCheckpoints mapCheckpointsRegtest =
-    boost::assign::map_list_of(0, uint256("0x001"));
+    boost::assign::map_list_of(
+        0, uint256("0x105f4e846983f31e91dcbe77cb114308a51f37113209b1808c80cf437d180e8a"));
 static const Checkpoints::CCheckpointData dataRegtest = {
     &mapCheckpointsRegtest,
     1454124731,
@@ -299,11 +300,18 @@ public:
         bnProofOfWorkLimit = ~uint256(0) >> 1;
         genesis.nTime = 1516926684;
         genesis.nBits = 0x207fffff;
-        genesis.nNonce = 20542300; //regtest
+        // Valid regtest genesis proof of work.
+        genesis.nNonce = 20542301;
 
         hashGenesisBlock = genesis.GetHash();
         nDefaultPort = 26942;
-       // assert(hashGenesisBlock == uint256("0x229874aa8a92df3347600978e226ba57bc994b9fa291ea50519afafca2d50ed3"));
+
+        assert(hashGenesisBlock == uint256(
+            "0x105f4e846983f31e91dcbe77cb114308a51f37113209b1808c80cf437d180e8a"));
+
+        uint256 genesisTarget;
+        genesisTarget.SetCompact(genesis.nBits);
+        assert(hashGenesisBlock <= genesisTarget);
 
         vFixedSeeds.clear(); //! Regtest mode doesn't have any fixed seeds.
         vSeeds.clear();      //! Regtest mode doesn't have any DNS seeds.

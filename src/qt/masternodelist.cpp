@@ -14,6 +14,7 @@
 
 #include <QMessageBox>
 #include <QTimer>
+#include <QSet>
 
 CCriticalSection cs_masternodes;
 
@@ -125,9 +126,11 @@ void MasternodeList::StartAll(std::string strCommand)
             continue;
 
         CTxIn txin = CTxIn(uint256S(mne.getTxHash()), uint32_t(nIndex));
-        CMasternode* pmn = mnodeman.Find(txin);
+        CMasternode snapshot;
 
-        if (strCommand == "start-missing" && pmn) continue;
+        if (strCommand == "start-missing" &&
+            mnodeman.GetMasternodeSnapshot(txin, snapshot))
+            continue;
 
         bool fSuccess = CMasternodeBroadcast::Create(mne.getIp(), mne.getPrivKey(), mne.getTxHash(), mne.getOutputIndex(), strError, mnb);
 
@@ -204,14 +207,42 @@ void MasternodeList::updateMyNodeList(bool fForce)
     nTimeMyListUpdated = GetTime();
 
     ui->tableWidgetMyMasternodes->setSortingEnabled(false);
-    BOOST_FOREACH (CMasternodeConfig::CMasternodeEntry mne, masternodeConfig.getEntries()) {
+
+    const auto entries = masternodeConfig.getEntries();
+
+    QSet<QString> aliases;
+
+    for (const auto& entry : entries)
+        aliases.insert(
+            QString::fromStdString(entry.getAlias()));
+
+    for (int row =
+             ui->tableWidgetMyMasternodes->rowCount() - 1;
+         row >= 0; --row) {
+
+        QTableWidgetItem* item =
+            ui->tableWidgetMyMasternodes->item(row, 0);
+
+        if (item == NULL ||
+            !aliases.contains(item->text())) {
+            ui->tableWidgetMyMasternodes->removeRow(row);
+        }
+    }
+
+    BOOST_FOREACH (CMasternodeConfig::CMasternodeEntry mne, entries) {
         int nIndex;
         if(!mne.castOutputIndex(nIndex))
             continue;
 
         CTxIn txin = CTxIn(uint256S(mne.getTxHash()), uint32_t(nIndex));
-        CMasternode* pmn = mnodeman.Find(txin);
-        updateMyMasternodeInfo(QString::fromStdString(mne.getAlias()), QString::fromStdString(mne.getIp()), pmn);
+        CMasternode snapshot;
+        const bool found =
+            mnodeman.GetMasternodeSnapshot(txin, snapshot);
+
+        updateMyMasternodeInfo(
+            QString::fromStdString(mne.getAlias()),
+            QString::fromStdString(mne.getIp()),
+            found ? &snapshot : NULL);
     }
     ui->tableWidgetMyMasternodes->setSortingEnabled(true);
 
@@ -310,12 +341,33 @@ void MasternodeList::on_startMissingButton_clicked()
 
 void MasternodeList::on_tableWidgetMyMasternodes_itemSelectionChanged()
 {
-    if (ui->tableWidgetMyMasternodes->selectedItems().count() > 0) {
-        ui->startButton->setEnabled(true);
-    }
+    ui->startButton->setEnabled(
+        ui->tableWidgetMyMasternodes->selectedItems().count() > 0);
 }
 
 void MasternodeList::on_UpdateButton_clicked()
 {
     updateMyNodeList(true);
+}
+
+void MasternodeList::on_ReloadButton_clicked()
+{
+    std::string errorMessage;
+    size_t loaded = 0;
+
+    if (!masternodeConfig.Reload(errorMessage, loaded)) {
+        QMessageBox::critical(
+            this,
+            tr("Masternode reload failed"),
+            QString::fromStdString(errorMessage));
+        return;
+    }
+
+    updateMyNodeList(true);
+
+    QMessageBox::information(
+        this,
+        tr("Masternode configuration reloaded"),
+        tr("Loaded %1 masternodes. No restart required.")
+            .arg(static_cast<qulonglong>(loaded)));
 }

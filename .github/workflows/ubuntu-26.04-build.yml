@@ -362,6 +362,21 @@ jobs:
 
           echo "PASS: Runtime dependency installer included."
 
+      - name: Verify unified release capabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-5.2.6.11-Ubuntu-26.04-x86_64"
+
+          bash contrib/release/verify-capabilities.sh \
+            "$PACKAGE/bin/new808coind" \
+            "$PACKAGE/new808coin-qt"
+
+          mkdir -p "$PACKAGE/doc"
+          cp doc/multimaster.md doc/masternode_conf.md doc/release-notes-5.2.6.11.md doc/release-notes-5.2.6.10.md "$PACKAGE/doc/"
+          git rev-parse HEAD > "$PACKAGE/SOURCE_COMMIT.txt"
+
       - name: Create archive and checksum
         shell: bash
         run: |

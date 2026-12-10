@@ -68,11 +68,18 @@ HelpMessageDialog::HelpMessageDialog(QWidget* parent, bool about) : QDialog(pare
                "&bull; Rewards: 85% masternodes / 15% PoS<br>"
                "&bull; Halving every 100,000 blocks with a 0.00000020 N808 reward floor<br>"
                "<br>"
-               "<b>v5.2.6.11-GA - Stability &amp; Compatibility</b><br>"
+               "<b>v5.2.6.11-GA - MultiMaster, Stability &amp; Compatibility</b><br>"
                "&bull; Improved blockchain synchronization and network connectivity<br>"
                "&bull; Enhanced masternode payment validation and wallet stability<br>"
                "&bull; Modernized OpenSSL and Windows dependencies<br>"
-               "&bull; Ubuntu 26.04 support with OpenSSL 4.1.1");
+               "&bull; Ubuntu 26.04 support with OpenSSL 4.1.1<br>"
+               "&bull; Integrated MultiMaster hosting in the standard daemon<br>"
+               "&bull; Live host reload using multimasterreload<br>"
+               "&bull; Controller Reload button and masternodereload RPC<br>"
+               "&bull; Configuration changes without restarting either node<br>"
+               "&bull; Improved configuration validation and private-key protection<br>"
+               "&bull; Improved masternode synchronization and reorganization handling<br>"
+               "&bull; Network protocol remains 70966");
 
         const QString upstreamText =
             tr("Based on Bitcoin Core, Dash Core and PIVX Core.");
@@ -97,11 +104,18 @@ HelpMessageDialog::HelpMessageDialog(QWidget* parent, bool about) : QDialog(pare
                "- Rewards: 85% masternodes / 15% PoS\n"
                "- Halving every 100,000 blocks with a 0.00000020 N808 reward floor\n"
                "\n"
-               "v5.2.6.11-GA - Stability & Compatibility\n\n"
+               "v5.2.6.11-GA - MultiMaster, Stability & Compatibility\n\n"
                "- Improved blockchain synchronization and network connectivity\n"
                "- Enhanced masternode payment validation and wallet stability\n"
                "- Modernized OpenSSL and Windows dependencies\n"
-               "- Ubuntu 26.04 support with OpenSSL 4.1.1") +
+               "- Ubuntu 26.04 support with OpenSSL 4.1.1\n"
+               "- Integrated MultiMaster hosting in the standard daemon\n"
+               "- Live host reload using multimasterreload\n"
+               "- Controller Reload button and masternodereload RPC\n"
+               "- Configuration changes without restarting either node\n"
+               "- Improved configuration validation and private-key protection\n"
+               "- Improved masternode synchronization and reorganization handling\n"
+               "- Network protocol remains 70966") +
             "\n\n" +
             upstreamText + "\n\n" +
             licenseText + "\n\n" +

@@ -1068,8 +1068,7 @@ void CBudgetManager::ProcessMessage(CNode* pfrom, std::string& strCommand, CData
             return;
         }
 
-        CMasternode* pmn = mnodeman.Find(vote.vin);
-        if (pmn == NULL) {
+        if (!mnodeman.HasMasternode(vote.vin)) {
             LogPrint("masternode","mvote - unknown masternode - vin: %s\n", vote.vin.prevout.hash.ToString());
             mnodeman.AskForMN(pfrom, vote.vin);
             return;
@@ -1141,8 +1140,7 @@ void CBudgetManager::ProcessMessage(CNode* pfrom, std::string& strCommand, CData
             return;
         }
 
-        CMasternode* pmn = mnodeman.Find(vote.vin);
-        if (pmn == NULL) {
+        if (!mnodeman.HasMasternode(vote.vin)) {
             LogPrint("mnbudget", "fbvote - unknown masternode - vin: %s\n", vote.vin.prevout.hash.ToString());
             mnodeman.AskForMN(pfrom, vote.vin);
             return;
@@ -1711,7 +1709,11 @@ bool CBudgetVote::SignatureValid(bool fSignatureCheck)
     std::string errorMessage;
     std::string strMessage = vin.prevout.ToStringShort() + nProposalHash.ToString() + boost::lexical_cast<std::string>(nVote) + boost::lexical_cast<std::string>(nTime);
 
-    CMasternode* pmn = mnodeman.Find(vin);
+    CMasternode pmnLocalSnapshot;
+    CMasternode* pmn =
+        mnodeman.GetMasternodeSnapshot(
+            vin, pmnLocalSnapshot)
+        ? &pmnLocalSnapshot : NULL;
 
     if (pmn == NULL) {
         if (fDebug){
@@ -2156,7 +2158,11 @@ bool CFinalizedBudgetVote::SignatureValid(bool fSignatureCheck)
 
     std::string strMessage = vin.prevout.ToStringShort() + nBudgetHash.ToString() + boost::lexical_cast<std::string>(nTime);
 
-    CMasternode* pmn = mnodeman.Find(vin);
+    CMasternode pmnLocalSnapshot;
+    CMasternode* pmn =
+        mnodeman.GetMasternodeSnapshot(
+            vin, pmnLocalSnapshot)
+        ? &pmnLocalSnapshot : NULL;
 
     if (pmn == NULL) {
         LogPrint("masternode","CFinalizedBudgetVote::SignatureValid() - Unknown Masternode %s\n", strMessage);

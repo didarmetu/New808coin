@@ -131,6 +131,21 @@ jobs:
 
           cat "$REPORT"
 
+      - name: Verify unified release capabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-5.2.6.11-Windows-11-x86_64"
+
+          bash contrib/release/verify-capabilities.sh \
+            "$PACKAGE/new808coind.exe" \
+            "$PACKAGE/new808coin-qt.exe"
+
+          mkdir -p "$PACKAGE/doc"
+          cp doc/multimaster.md doc/masternode_conf.md doc/release-notes-5.2.6.11.md doc/release-notes-5.2.6.10.md "$PACKAGE/doc/"
+          git rev-parse HEAD > "$PACKAGE/SOURCE_COMMIT.txt"
+
       - name: Create archive and checksum
         shell: bash
         run: |

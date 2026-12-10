@@ -66,12 +66,11 @@ private:
     // which Masternodes we've asked for
     std::map<COutPoint, int64_t> mWeAskedForMasternodeListEntry;
 
-public:
-    // Keep track of all broadcasts I've seen
+    // Cached masternode messages protected by cs.
     map<uint256, CMasternodeBroadcast> mapSeenMasternodeBroadcast;
-    // Keep track of all pings I've seen
     map<uint256, CMasternodePing> mapSeenMasternodePing;
 
+public:
     ADD_SERIALIZE_METHODS;
 
     template <typename Stream, typename Operation>
@@ -114,10 +113,82 @@ public:
     /// Find an entry
     CMasternode* Find(const CScript& payee);
     CMasternode* Find(const CTxIn& vin);
+
+    // Copy an entry while holding the manager lock.
+    bool GetMasternodeSnapshot(
+        const CTxIn& vin,
+        CMasternode& snapshot);
+
+    bool GetMasternodeSnapshot(
+        const CPubKey& pubKeyMasternode,
+        CMasternode& snapshot);
+
+    // Check identity existence without exposing a live pointer.
+    bool HasMasternode(const CTxIn& vin) const;
+
+    // Validate and update incoming pings under protection.
+    // Network relay is handled by the caller.
+    bool ValidateIncomingPing(
+        CMasternodePing& ping,
+        int& nDos,
+        bool fRequireEnabled);
+
+    // Update an existing broadcast under manager protection.
+    bool UpdateExistingMasternodeBroadcast(
+        CMasternodeBroadcast& broadcast);
+
+    // Check an identity and return its state without
+    // exposing a pointer into the manager vector.
+    bool GetCheckedMasternodeSnapshot(
+        const CPubKey& pubKeyMasternode,
+        CMasternode& snapshot);
+
+    enum LocalPingResult {
+        PING_UPDATED,
+        PING_TOO_EARLY,
+        PING_NOT_FOUND,
+        PING_KEY_MISMATCH
+    };
+
+    LocalPingResult UpdateLocalMasternodePing(
+        CMasternodePing& ping,
+        const CPubKey& expectedKey,
+        int64_t minPingInterval = MASTERNODE_PING_SECONDS);
+
+    // Synchronized access to cached masternode messages.
+    bool HasSeenMasternodePing(const uint256& hash) const;
+    bool HasSeenMasternodeBroadcast(const uint256& hash) const;
+
+    bool GetSeenMasternodePing(
+        const uint256& hash,
+        CMasternodePing& ping) const;
+
+    bool GetSeenMasternodeBroadcast(
+        const uint256& hash,
+        CMasternodeBroadcast& broadcast) const;
+
+    bool RememberMasternodePing(CMasternodePing& ping);
+    bool RememberMasternodeBroadcast(CMasternodeBroadcast& broadcast);
+
+    void ForgetMasternodeBroadcast(const uint256& hash);
+
+    void UpdateSeenMasternodeBroadcastPing(
+        const uint256& hash,
+        const CMasternodePing& ping);
+
+
     CMasternode* Find(const CPubKey& pubKeyMasternode);
 
     /// Find an entry in the masternode list that is next to be paid
     CMasternode* GetNextMasternodeInQueueForPayment(int nBlockHeight, bool fFilterSigTime, int& nCount);
+
+    // Copy the selected payment winner before releasing
+    // the manager lock.
+    bool GetNextMasternodePaymentSnapshot(
+        int nBlockHeight,
+        bool fFilterSigTime,
+        int& nCount,
+        CMasternode& snapshot);
 
     /// Find a random entry
     CMasternode* FindRandomNotInVec(std::vector<CTxIn>& vecToExclude, int protocolVersion = -1);
@@ -125,9 +196,18 @@ public:
     /// Get the current winner for this block
     CMasternode* GetCurrentMasterNode(int mod = 1, int64_t nBlockHeight = 0, int minProtocol = 0);
 
+    // Return a protected copy of the current winner.
+    bool GetCurrentMasternodeSnapshot(
+        CMasternode& snapshot,
+        int mod = 1,
+        int64_t nBlockHeight = 0,
+        int minProtocol = 0);
+
     std::vector<CMasternode> GetFullMasternodeVector()
     {
         Check();
+
+        LOCK(cs);
         return vMasternodes;
     }
 
@@ -140,7 +220,11 @@ public:
     void ProcessMessage(CNode* pfrom, std::string& strCommand, CDataStream& vRecv);
 
     /// Return the number of (unique) Masternodes
-    int size() { return vMasternodes.size(); }
+    int size()
+    {
+        LOCK(cs);
+        return vMasternodes.size();
+    }
 
     /// Return the number of Masternodes older than (default) 8000 seconds
     int stable_size ();
@@ -149,8 +233,14 @@ public:
 
     void Remove(CTxIn vin);
 
+    // Return true for an existing enabled entry.
+    // Remove an existing inactive entry atomically.
+    bool KeepEnabledOrRemoveInactive(const CTxIn& vin);
+
     /// Update masternode list and maps using provided CMasternodeBroadcast
-    void UpdateMasternodeList(CMasternodeBroadcast mnb);
+    void UpdateMasternodeList(
+        CMasternodeBroadcast mnb,
+        bool notifySync = true);
 };
 
 #endif

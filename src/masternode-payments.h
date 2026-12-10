@@ -153,7 +153,8 @@ public:
 
     bool IsTransactionValid(
         const CTransaction& txNew,
-        CAmount nMoneySupplyPrev
+        CAmount nMoneySupplyPrev,
+        int nMasternode_Drift_Count
     );
     std::string GetRequiredPaymentsString();
 

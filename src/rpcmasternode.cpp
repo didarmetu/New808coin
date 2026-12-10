@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "activemasternode.h"
+#include "hostedmasternode.h"
 #include "db.h"
 #include "init.h"
 #include "main.h"
@@ -59,6 +60,150 @@ void SendMoney(const CTxDestination& address, CAmount nValue, CWalletTx& wtxNew,
     }
     if (!pwalletMain->CommitTransaction(wtxNew, reservekey))
         throw JSONRPCError(RPC_WALLET_ERROR, "Error: The transaction was rejected! This might happen if some of the coins in your wallet were already spent, such as if you used a copy of wallet.dat and coins were spent in the copy but not marked as spent here.");
+}
+
+UniValue masternodereload(
+    const UniValue& params, bool fHelp)
+{
+    if (fHelp || params.size() != 0)
+        throw runtime_error(
+            "masternodereload\n"
+            "\nReload masternode.conf without restarting "
+            "the controller wallet.\n"
+            "Invalid configurations leave the current "
+            "configuration unchanged.\n"
+            "Existing collateral locks are preserved.\n"
+            "Use the existing start commands to activate "
+            "new masternodes.\n"
+            "\nExamples:\n" +
+            HelpExampleCli("masternodereload", "") +
+            HelpExampleRpc("masternodereload", ""));
+
+    EnsureMasternodeWalletAvailable();
+
+    std::string errorMessage;
+    size_t loaded = 0;
+
+    if (!masternodeConfig.Reload(errorMessage, loaded))
+        throw JSONRPCError(
+            RPC_MISC_ERROR, errorMessage);
+
+    UniValue result(UniValue::VOBJ);
+
+    result.push_back(Pair("success", true));
+    result.push_back(Pair(
+        "loaded", static_cast<uint64_t>(loaded)));
+    result.push_back(Pair("restart_required", false));
+
+    return result;
+}
+
+UniValue multimasterreload(
+    const UniValue& params, bool fHelp)
+{
+    if (fHelp || params.size() != 0)
+        throw runtime_error(
+            "multimasterreload\n"
+            "\nReload multimaster.conf without restarting.\n"
+            "Unchanged identities retain their runtime state.\n"
+            "Invalid configurations leave the running host unchanged.\n"
+            "New identities require valid controller registration.\n"
+            "\nExamples:\n" +
+            HelpExampleCli("multimasterreload", "") +
+            HelpExampleRpc("multimasterreload", ""));
+
+    if (!fMultiMaster)
+        throw JSONRPCError(
+            RPC_MISC_ERROR,
+            "MultiMaster mode is not enabled");
+
+    if (ShutdownRequested())
+        throw JSONRPCError(
+            RPC_MISC_ERROR,
+            "Node is shutting down");
+
+    std::string errorMessage;
+
+    if (!hostedMasternodes.ReloadFromDisk(errorMessage))
+        throw JSONRPCError(
+            RPC_MISC_ERROR,
+            errorMessage);
+
+    UniValue result(UniValue::VOBJ);
+
+    result.push_back(Pair("success", true));
+    result.push_back(Pair(
+        "loaded",
+        static_cast<uint64_t>(hostedMasternodes.Size())));
+    result.push_back(Pair("restart_required", false));
+
+    return result;
+}
+
+UniValue multimasterstatus(const UniValue& params, bool fHelp)
+{
+    if (fHelp || params.size() != 0)
+        throw runtime_error(
+            "multimasterstatus\n"
+            "\nReturns the status of masternode identities hosted by this node.\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"masternodes\": [ ... ],\n"
+            "  \"enabled\": true|false,\n"
+            "  \"loaded\": n,\n"
+            "  \"registered\": n,\n"
+            "  \"host_pinged\": n,\n"
+            "  \"unregistered\": n,\n"
+            "  \"waiting_for_host_ping\": n,\n"
+            "  \"errors\": n\n"
+            "}\n");
+
+    UniValue result(UniValue::VOBJ);
+    UniValue entries(UniValue::VARR);
+    const std::vector<CHostedMasternodeStatus> statuses =
+        hostedMasternodes.GetStatus();
+
+    uint64_t registeredCount = 0;
+    uint64_t hostPingedCount = 0;
+    uint64_t waitingForHostPingCount = 0;
+    uint64_t errorCount = 0;
+
+    BOOST_FOREACH (const CHostedMasternodeStatus& status, statuses) {
+        if (status.registered)
+            registeredCount++;
+        if (status.hostLastPing > 0)
+            hostPingedCount++;
+
+        if (status.registered &&
+            status.hostLastPing == 0)
+            waitingForHostPingCount++;
+        if (!status.lastError.empty())
+            errorCount++;
+
+        UniValue obj(UniValue::VOBJ);
+        obj.push_back(Pair("alias", status.alias));
+        obj.push_back(Pair("service", status.service));
+        obj.push_back(Pair("vin", status.vin));
+        obj.push_back(Pair("registered", status.registered));
+        obj.push_back(Pair("network_last_ping", status.networkLastPing));
+        obj.push_back(Pair("host_last_ping", status.hostLastPing));
+        obj.push_back(Pair("last_error", status.lastError));
+        entries.push_back(obj);
+    }
+
+    const uint64_t loadedCount = static_cast<uint64_t>(statuses.size());
+    const uint64_t unregisteredCount = loadedCount - registeredCount;
+
+    result.push_back(Pair("masternodes", entries));
+    result.push_back(Pair("enabled", fMultiMaster));
+    result.push_back(Pair("loaded", loadedCount));
+    result.push_back(Pair("registered", registeredCount));
+    result.push_back(Pair("host_pinged", hostPingedCount));
+    result.push_back(Pair("unregistered", unregisteredCount));
+    result.push_back(Pair("waiting_for_host_ping", waitingForHostPingCount));
+    result.push_back(Pair("errors", errorCount));
+
+    return result;
 }
 
 // This command is retained for backwards compatibility, but is deprecated.
@@ -398,7 +543,11 @@ UniValue listmasternodes(const UniValue& params, bool fHelp)
         std::string strTxHash = s.second.vin.prevout.hash.ToString();
         uint32_t oIdx = s.second.vin.prevout.n;
 
-        CMasternode* mn = mnodeman.Find(s.second.vin);
+        CMasternode mnLocalSnapshot;
+        CMasternode* mn =
+            mnodeman.GetMasternodeSnapshot(
+                s.second.vin, mnLocalSnapshot)
+            ? &mnLocalSnapshot : NULL;
 
         if (mn != NULL) {
             if (strFilter != "" && strTxHash.find(strFilter) == string::npos &&
@@ -511,8 +660,19 @@ UniValue getmasternodecount (const UniValue& params, bool fHelp)
     int nCount = 0;
     int ipv4 = 0, ipv6 = 0, onion = 0;
 
-    if (chainActive.Tip())
-        mnodeman.GetNextMasternodeInQueueForPayment(chainActive.Tip()->nHeight, true, nCount);
+    {
+        LOCK(cs_main);
+
+        if (chainActive.Tip()) {
+            CMasternode paymentSnapshot;
+
+            mnodeman.GetNextMasternodePaymentSnapshot(
+                chainActive.Tip()->nHeight,
+                true,
+                nCount,
+                paymentSnapshot);
+        }
+    }
 
     mnodeman.CountNetworks(ActiveProtocol(), ipv4, ipv6, onion);
 
@@ -545,7 +705,12 @@ UniValue masternodecurrent (const UniValue& params, bool fHelp)
             "\nExamples:\n" +
             HelpExampleCli("masternodecurrent", "") + HelpExampleRpc("masternodecurrent", ""));
 
-    CMasternode* winner = mnodeman.GetCurrentMasterNode(1);
+    CMasternode winningSnapshot;
+
+    CMasternode* winner =
+        mnodeman.GetCurrentMasternodeSnapshot(
+            winningSnapshot, 1)
+        ? &winningSnapshot : NULL;
     if (winner) {
         UniValue obj(UniValue::VOBJ);
 
@@ -676,7 +841,11 @@ UniValue startmasternode (const UniValue& params, bool fHelp)
             if(!mne.castOutputIndex(nIndex))
                 continue;
             CTxIn vin = CTxIn(uint256(mne.getTxHash()), uint32_t(nIndex));
-            CMasternode* pmn = mnodeman.Find(vin);
+            CMasternode pmnLocalSnapshot;
+            CMasternode* pmn =
+                mnodeman.GetMasternodeSnapshot(
+                    vin, pmnLocalSnapshot)
+                ? &pmnLocalSnapshot : NULL;
 
             if (pmn != NULL) {
                 if (strCommand == "missing") continue;
@@ -856,7 +1025,11 @@ UniValue listmasternodeconf (const UniValue& params, bool fHelp)
         if(!mne.castOutputIndex(nIndex))
             continue;
         CTxIn vin = CTxIn(uint256(mne.getTxHash()), uint32_t(nIndex));
-        CMasternode* pmn = mnodeman.Find(vin);
+        CMasternode pmnLocalSnapshot;
+        CMasternode* pmn =
+            mnodeman.GetMasternodeSnapshot(
+                vin, pmnLocalSnapshot)
+            ? &pmnLocalSnapshot : NULL;
 
         std::string strStatus = pmn ? pmn->Status() : "MISSING";
 
@@ -868,7 +1041,7 @@ UniValue listmasternodeconf (const UniValue& params, bool fHelp)
         UniValue mnObj(UniValue::VOBJ);
         mnObj.push_back(Pair("alias", mne.getAlias()));
         mnObj.push_back(Pair("address", mne.getIp()));
-        mnObj.push_back(Pair("privateKey", mne.getPrivKey()));
+        mnObj.push_back(Pair("privateKey", "[REDACTED]"));
         mnObj.push_back(Pair("txHash", mne.getTxHash()));
         mnObj.push_back(Pair("outputIndex", mne.getOutputIndex()));
         mnObj.push_back(Pair("status", strStatus));
@@ -900,7 +1073,11 @@ UniValue getmasternodestatus (const UniValue& params, bool fHelp)
 
     if (!fMasterNode) throw runtime_error("This is not a masternode");
 
-    CMasternode* pmn = mnodeman.Find(activeMasternode.vin);
+    CMasternode pmnLocalSnapshot;
+    CMasternode* pmn =
+        mnodeman.GetMasternodeSnapshot(
+            activeMasternode.vin, pmnLocalSnapshot)
+        ? &pmnLocalSnapshot : NULL;
 
     if (pmn) {
         UniValue mnObj(UniValue::VOBJ);
@@ -1046,8 +1223,15 @@ UniValue getmasternodescores (const UniValue& params, bool fHelp)
     }
     UniValue obj(UniValue::VOBJ);
 
+    LOCK(cs_main);
+
+    if (chainActive.Tip() == NULL)
+        return obj;
+
+    const int tipHeight = chainActive.Height();
+
     std::vector<CMasternode> vMasternodes = mnodeman.GetFullMasternodeVector();
-    for (int nHeight = chainActive.Tip()->nHeight - nLast; nHeight < chainActive.Tip()->nHeight + 20; nHeight++) {
+    for (int nHeight = tipHeight - nLast; nHeight < tipHeight + 20; nHeight++) {
         uint256 nHigh = 0;
         CMasternode* pBestMasternode = NULL;
         BOOST_FOREACH (CMasternode& mn, vMasternodes) {

@@ -18,48 +18,45 @@
 
 // keep track of the scanning errors I've seen
 map<uint256, int> mapSeenMasternodeScanningErrors;
-// cache block hashes as we calculate them
-std::map<int64_t, uint256> mapCacheBlockHashes;
-
-//Get the last hash that matches the modulus given. Processed in reverse order
+// Retrieve the scoring reference block from the active chain.
+// Preserve the historical height-selection convention.
 bool GetBlockHash(uint256& hash, int nBlockHeight)
 {
-    if (chainActive.Tip() == NULL) return false;
+    LOCK(cs_main);
 
-    if (nBlockHeight == 0)
-        nBlockHeight = chainActive.Tip()->nHeight;
+    const CBlockIndex* tip = chainActive.Tip();
 
-    if (mapCacheBlockHashes.count(nBlockHeight)) {
-        hash = mapCacheBlockHashes[nBlockHeight];
-        return true;
-    }
+    if (tip == NULL || tip->nHeight == 0)
+        return false;
 
-    const CBlockIndex* BlockLastSolved = chainActive.Tip();
-    const CBlockIndex* BlockReading = chainActive.Tip();
+    const int64_t tipHeight = tip->nHeight;
 
-    if (BlockLastSolved == NULL || BlockLastSolved->nHeight == 0 || chainActive.Tip()->nHeight + 1 < nBlockHeight) return false;
+    int64_t requestedHeight = nBlockHeight;
 
-    int nBlocksAgo = 0;
-    if (nBlockHeight > 0) nBlocksAgo = (chainActive.Tip()->nHeight + 1) - nBlockHeight;
-    assert(nBlocksAgo >= 0);
+    if (requestedHeight == 0)
+        requestedHeight = tipHeight;
 
-    int n = 0;
-    for (unsigned int i = 1; BlockReading && BlockReading->nHeight > 0; i++) {
-        if (n >= nBlocksAgo) {
-            hash = BlockReading->GetBlockHash();
-            mapCacheBlockHashes[nBlockHeight] = hash;
-            return true;
-        }
-        n++;
+    if (requestedHeight > tipHeight + 1)
+        return false;
 
-        if (BlockReading->pprev == NULL) {
-            assert(BlockReading);
-            break;
-        }
-        BlockReading = BlockReading->pprev;
-    }
+    const int64_t referenceHeight =
+        requestedHeight > 0
+            ? requestedHeight - 1
+            : tipHeight;
 
-    return false;
+    // The historical implementation excludes genesis.
+    if (referenceHeight <= 0)
+        return false;
+
+    const CBlockIndex* reference =
+        chainActive[static_cast<int>(referenceHeight)];
+
+    if (reference == NULL)
+        return false;
+
+    hash = reference->GetBlockHash();
+
+    return true;
 }
 
 CMasternode::CMasternode()
@@ -140,8 +137,13 @@ CMasternode::CMasternode(const CMasternodeBroadcast& mnb)
 //
 // When a new masternode broadcast is sent, update our information
 //
-bool CMasternode::UpdateFromNewBroadcast(CMasternodeBroadcast& mnb)
+bool CMasternode::UpdateFromNewBroadcast(
+    CMasternodeBroadcast& mnb,
+    bool* relayPing)
 {
+    if (relayPing != NULL)
+        *relayPing = false;
+
     if (mnb.sigTime > sigTime) {
         pubKeyMasternode = mnb.pubKeyMasternode;
         pubKeyCollateralAddress = mnb.pubKeyCollateralAddress;
@@ -151,10 +153,22 @@ bool CMasternode::UpdateFromNewBroadcast(CMasternodeBroadcast& mnb)
         addr = mnb.addr;
         lastTimeChecked = 0;
         int nDoS = 0;
-        if (mnb.lastPing == CMasternodePing() || (mnb.lastPing != CMasternodePing() && mnb.lastPing.CheckAndUpdate(nDoS, false))) {
+
+        const bool emptyPing =
+            mnb.lastPing == CMasternodePing();
+
+        const bool acceptedPing =
+            !emptyPing &&
+            mnb.lastPing.CheckAndUpdate(
+                nDoS, false, relayPing == NULL);
+
+        if (emptyPing || acceptedPing) {
             lastPing = mnb.lastPing;
-            mnodeman.mapSeenMasternodePing.insert(make_pair(lastPing.GetHash(), lastPing));
+            mnodeman.RememberMasternodePing(lastPing);
         }
+
+        if (relayPing != NULL)
+            *relayPing = acceptedPing;
         return true;
     }
     return false;
@@ -167,8 +181,6 @@ bool CMasternode::UpdateFromNewBroadcast(CMasternodeBroadcast& mnb)
 //
 uint256 CMasternode::CalculateScore(int mod, int64_t nBlockHeight)
 {
-    if (chainActive.Tip() == NULL) return 0;
-
     uint256 hash = 0;
     uint256 aux = vin.prevout.hash + vin.prevout.n;
 
@@ -254,6 +266,8 @@ int64_t CMasternode::SecondsSincePayment()
 
 int64_t CMasternode::GetLastPaid()
 {
+    LOCK(cs_main);
+
     CBlockIndex* pindexPrev = chainActive.Tip();
     if (pindexPrev == NULL) return false;
 
@@ -304,12 +318,9 @@ int64_t CMasternode::GetLastPaid()
 
 int CMasternode::GetLastPaidBlock()
 {
-    const CBlockIndex* pindex = NULL;
+    LOCK(cs_main);
 
-    {
-        LOCK(cs_main);
-        pindex = chainActive.Tip();
-    }
+    const CBlockIndex* pindex = chainActive.Tip();
 
     if (pindex == NULL)
         return 0;
@@ -322,7 +333,11 @@ int CMasternode::GetLastPaidBlock()
 
     int nCheckedBlocks = 0;
 
-    LOCK(cs_mapMasternodeBlocks);
+    CCriticalBlock paymentLock(
+        cs_mapMasternodeBlocks,
+        "cs_mapMasternodeBlocks",
+        __FILE__,
+        __LINE__);
 
     while (pindex != NULL &&
            pindex->nHeight > 0 &&
@@ -454,7 +469,7 @@ bool CMasternodeBroadcast::Create(std::string strService, std::string strKeyMast
     }
 
     if (!masternodeSigner.GetKeysFromSecret(strKeyMasternode, keyMasternodeNew, pubKeyMasternodeNew)) {
-        strErrorRet = strprintf("Invalid masternode key %s", strKeyMasternode);
+        strErrorRet = "Invalid masternode private key";
         LogPrint("masternode","CMasternodeBroadcast::Create -- %s\n", strErrorRet);
         return false;
     }
@@ -572,36 +587,7 @@ bool CMasternodeBroadcast::CheckAndUpdate(int& nDos)
     // } else if (addr.GetPort() == 33808)
     //     return false;
 
-    //search existing Masternode list, this is where we update existing Masternodes with new mnb broadcasts
-    CMasternode* pmn = mnodeman.Find(vin);
-
-    // no such masternode, nothing to update
-    if (pmn == NULL)
-        return true;
-    else {
-        // this broadcast older than we have, it's bad.
-        if (pmn->sigTime > sigTime) {
-            LogPrint("masternode","mnb - Bad sigTime %d for Masternode %s (existing broadcast is at %d)\n",
-                sigTime, vin.prevout.hash.ToString(), pmn->sigTime);
-            return false;
-        }
-        // masternode is not enabled yet/already, nothing to update
-        if (!pmn->IsEnabled()) return true;
-    }
-
-    // mn.pubkey = pubkey, IsVinAssociatedWithPubkey is validated once below,
-    //   after that they just need to match
-    if (pmn->pubKeyCollateralAddress == pubKeyCollateralAddress && !pmn->IsBroadcastedWithin(MASTERNODE_MIN_MNB_SECONDS)) {
-        //take the newest entry
-        LogPrint("masternode","mnb - Got updated entry for %s\n", vin.prevout.hash.ToString());
-        if (pmn->UpdateFromNewBroadcast((*this))) {
-            pmn->Check();
-            if (pmn->IsEnabled()) Relay();
-        }
-        masternodeSync.AddedMasternodeList(GetHash());
-    }
-
-    return true;
+    return mnodeman.UpdateExistingMasternodeBroadcast(*this);
 }
 
 bool CMasternodeBroadcast::CheckInputsAndAdd(int& nDoS)
@@ -611,16 +597,9 @@ bool CMasternodeBroadcast::CheckInputsAndAdd(int& nDoS)
     if (fMasterNode && vin.prevout == activeMasternode.vin.prevout && pubKeyMasternode == activeMasternode.pubKeyMasternode)
         return true;
 
-    // search existing Masternode list
-    CMasternode* pmn = mnodeman.Find(vin);
-
-    if (pmn != NULL) {
-        // nothing to do here if we already know about this masternode and it's enabled
-        if (pmn->IsEnabled()) return true;
-        // if it's not enabled, remove old MN first and continue
-        else
-            mnodeman.Remove(pmn->vin);
-    }
+    // Check and remove inactive entries under manager protection.
+    if (mnodeman.KeepEnabledOrRemoveInactive(vin))
+        return true;
 
     CValidationState state;
     CMutableTransaction tx = CMutableTransaction();
@@ -632,8 +611,8 @@ bool CMasternodeBroadcast::CheckInputsAndAdd(int& nDoS)
         TRY_LOCK(cs_main, lockMain);
         if (!lockMain) {
             // not mnb fault, let it to be checked again later
-            mnodeman.mapSeenMasternodeBroadcast.erase(GetHash());
-            masternodeSync.mapSeenSyncMNB.erase(GetHash());
+            mnodeman.ForgetMasternodeBroadcast(GetHash());
+            masternodeSync.ForgetMasternodeList(GetHash());
             return false;
         }
 
@@ -649,25 +628,48 @@ bool CMasternodeBroadcast::CheckInputsAndAdd(int& nDoS)
     if (GetInputAge(vin) < MASTERNODE_MIN_CONFIRMATIONS) {
         LogPrint("masternode","mnb - Input must have at least %d confirmations\n", MASTERNODE_MIN_CONFIRMATIONS);
         // maybe we miss few blocks, let this mnb to be checked again later
-        mnodeman.mapSeenMasternodeBroadcast.erase(GetHash());
-        masternodeSync.mapSeenSyncMNB.erase(GetHash());
+        mnodeman.ForgetMasternodeBroadcast(GetHash());
+        masternodeSync.ForgetMasternodeList(GetHash());
         return false;
     }
 
-    // verify that sig time is legit in past
-    // should be at least not earlier than block when 1000 N808 tx got MASTERNODE_MIN_CONFIRMATIONS
+    // Verify the broadcast timestamp against the confirmation block.
     uint256 hashBlock = 0;
     CTransaction tx2;
+
     GetTransaction(vin.prevout.hash, tx2, hashBlock, true);
-    BlockMap::iterator mi = mapBlockIndex.find(hashBlock);
-    if (mi != mapBlockIndex.end() && (*mi).second) {
-        CBlockIndex* pMNIndex = (*mi).second;                                                        // block for 1000 PIVX tx -> 1 confirmation
-        CBlockIndex* pConfIndex = chainActive[pMNIndex->nHeight + MASTERNODE_MIN_CONFIRMATIONS - 1]; // block where tx got MASTERNODE_MIN_CONFIRMATIONS
-        if (pConfIndex->GetBlockTime() > sigTime) {
-            LogPrint("masternode","mnb - Bad sigTime %d for Masternode %s (%i conf block is at %d)\n",
-                sigTime, vin.prevout.hash.ToString(), MASTERNODE_MIN_CONFIRMATIONS, pConfIndex->GetBlockTime());
-            return false;
+
+    bool confirmationUnavailable = false;
+
+    {
+        LOCK(cs_main);
+
+        BlockMap::iterator mi = mapBlockIndex.find(hashBlock);
+
+        if (mi != mapBlockIndex.end() && mi->second) {
+            const CBlockIndex* pMNIndex = mi->second;
+
+            const CBlockIndex* pConfIndex =
+                chainActive[pMNIndex->nHeight +
+                            MASTERNODE_MIN_CONFIRMATIONS - 1];
+
+            if (pConfIndex == NULL) {
+                confirmationUnavailable = true;
+            } else if (pConfIndex->GetBlockTime() > sigTime) {
+                LogPrint("masternode","mnb - Bad sigTime %d for Masternode %s (%i conf block is at %d)\n",
+                    sigTime, vin.prevout.hash.ToString(),
+                    MASTERNODE_MIN_CONFIRMATIONS,
+                    pConfIndex->GetBlockTime());
+
+                return false;
+            }
         }
+    }
+
+    if (confirmationUnavailable) {
+        mnodeman.ForgetMasternodeBroadcast(GetHash());
+        masternodeSync.ForgetMasternodeList(GetHash());
+        return false;
     }
 
     LogPrint("masternode","mnb - Got NEW Masternode entry - %s - %lli \n", vin.prevout.hash.ToString(), sigTime);
@@ -728,14 +730,29 @@ CMasternodePing::CMasternodePing()
 CMasternodePing::CMasternodePing(CTxIn& newVin)
 {
     vin = newVin;
-    blockHash = chainActive[chainActive.Height() - 12]->GetBlockHash();
+    blockHash = uint256(0);
     sigTime = GetAdjustedTime();
     vchSig = std::vector<unsigned char>();
+
+    LOCK(cs_main);
+
+    const int height = chainActive.Height();
+    if (height < 12)
+        return;
+
+    const CBlockIndex* pindex = chainActive[height - 12];
+    if (pindex != NULL)
+        blockHash = pindex->GetBlockHash();
 }
 
 
 bool CMasternodePing::Sign(CKey& keyMasternode, CPubKey& pubKeyMasternode)
 {
+    if (blockHash.IsNull()) {
+        LogPrint("masternode", "Cannot sign masternode ping without a reference block.\n");
+        return false;
+    }
+
     std::string errorMessage;
     std::string strMasterNodeSignMessage;
 
@@ -755,81 +772,19 @@ bool CMasternodePing::Sign(CKey& keyMasternode, CPubKey& pubKeyMasternode)
     return true;
 }
 
-bool CMasternodePing::CheckAndUpdate(int& nDos, bool fRequireEnabled)
+bool CMasternodePing::CheckAndUpdate(
+    int& nDos,
+    bool fRequireEnabled,
+    bool fRelay)
 {
-    if (sigTime > GetAdjustedTime() + 60 * 60) {
-        LogPrint("masternode","CMasternodePing::CheckAndUpdate - Signature rejected, too far into the future %s\n", vin.prevout.hash.ToString());
-        nDos = 1;
-        return false;
-    }
+    const bool accepted =
+        mnodeman.ValidateIncomingPing(
+            *this, nDos, fRequireEnabled);
 
-    if (sigTime <= GetAdjustedTime() - 60 * 60) {
-        LogPrint("masternode","CMasternodePing::CheckAndUpdate - Signature rejected, too far into the past %s - %d %d \n", vin.prevout.hash.ToString(), sigTime, GetAdjustedTime());
-        nDos = 1;
-        return false;
-    }
+    if (accepted && fRelay)
+        Relay();
 
-    LogPrint("masternode","CMasternodePing::CheckAndUpdate - New Ping - %s - %lli\n", blockHash.ToString(), sigTime);
-
-    // see if we have this Masternode
-    CMasternode* pmn = mnodeman.Find(vin);
-    if (pmn != NULL && pmn->protocolVersion >= masternodePayments.GetMinMasternodePaymentsProto()) {
-        if (fRequireEnabled && !pmn->IsEnabled()) return false;
-
-        // LogPrint("masternode","mnping - Found corresponding mn for vin: %s\n", vin.ToString());
-        // update only if there is no known ping for this masternode or
-        // last ping was more then MASTERNODE_MIN_MNP_SECONDS-60 ago comparing to this one
-        if (!pmn->IsPingedWithin(MASTERNODE_MIN_MNP_SECONDS - 60, sigTime)) {
-            std::string strMessage = vin.ToString() + blockHash.ToString() + boost::lexical_cast<std::string>(sigTime);
-
-            std::string errorMessage = "";
-            if (!masternodeSigner.VerifyMessage(pmn->pubKeyMasternode, vchSig, strMessage, errorMessage)) {
-                LogPrint("masternode","CMasternodePing::CheckAndUpdate - Got bad Masternode address signature %s\n", vin.prevout.hash.ToString());
-                nDos = 33;
-                return false;
-            }
-
-            BlockMap::iterator mi = mapBlockIndex.find(blockHash);
-            if (mi != mapBlockIndex.end() && (*mi).second) {
-                if ((*mi).second->nHeight < chainActive.Height() - 24) {
-                    LogPrint("masternode","CMasternodePing::CheckAndUpdate - Masternode %s block hash %s is too old\n", vin.prevout.hash.ToString(), blockHash.ToString());
-                    // Do nothing here (no Masternode update, no mnping relay)
-                    // Let this node to be visible but fail to accept mnping
-
-                    return false;
-                }
-            } else {
-                if (fDebug) LogPrint("masternode","CMasternodePing::CheckAndUpdate - Masternode %s block hash %s is unknown\n", vin.prevout.hash.ToString(), blockHash.ToString());
-                // maybe we stuck so we shouldn't ban this node, just fail to accept it
-                // TODO: or should we also request this block?
-
-                return false;
-            }
-
-            pmn->lastPing = *this;
-
-            //mnodeman.mapSeenMasternodeBroadcast.lastPing is probably outdated, so we'll update it
-            CMasternodeBroadcast mnb(*pmn);
-            uint256 hash = mnb.GetHash();
-            if (mnodeman.mapSeenMasternodeBroadcast.count(hash)) {
-                mnodeman.mapSeenMasternodeBroadcast[hash].lastPing = *this;
-            }
-
-            pmn->Check(true);
-            if (!pmn->IsEnabled()) return false;
-
-            LogPrint("masternode", "CMasternodePing::CheckAndUpdate - Masternode ping accepted, vin: %s\n", vin.prevout.hash.ToString());
-
-            Relay();
-            return true;
-        }
-        LogPrint("masternode", "CMasternodePing::CheckAndUpdate - Masternode ping arrived too early, vin: %s\n", vin.prevout.hash.ToString());
-        //nDos = 1; //disable, this is happening frequently and causing banned peers
-        return false;
-    }
-    LogPrint("masternode", "CMasternodePing::CheckAndUpdate - Couldn't find compatible Masternode entry, vin: %s\n", vin.prevout.hash.ToString());
-
-    return false;
+    return accepted;
 }
 
 void CMasternodePing::Relay()

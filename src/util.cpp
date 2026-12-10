@@ -108,6 +108,7 @@ using namespace std;
 // New808coin only features
 // Masternode
 bool fMasterNode = false;
+bool fMultiMaster = false;
 string strMasterNodePrivKey = "";
 string strMasterNodeAddr = "";
 bool fLiteMode = false;
@@ -491,6 +492,17 @@ boost::filesystem::path GetMasternodeConfigFile()
 {
     boost::filesystem::path pathConfigFile(GetArg("-mnconf", "masternode.conf"));
     if (!pathConfigFile.is_absolute()) pathConfigFile = GetDataDir() / pathConfigFile;
+    return pathConfigFile;
+}
+
+boost::filesystem::path GetMultiMasternodeConfigFile()
+{
+    boost::filesystem::path pathConfigFile(
+        GetArg("-multimasterconf", "multimaster.conf"));
+
+    if (!pathConfigFile.is_absolute())
+        pathConfigFile = GetDataDir() / pathConfigFile;
+
     return pathConfigFile;
 }
 

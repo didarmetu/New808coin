@@ -6,6 +6,8 @@
 #ifndef MASTERNODE_SYNC_H
 #define MASTERNODE_SYNC_H
 
+#include "sync.h"
+
 #define MASTERNODE_SYNC_INITIAL 0
 #define MASTERNODE_SYNC_SPORKS 1
 #define MASTERNODE_SYNC_LIST 2
@@ -28,13 +30,18 @@ extern CMasternodeSync masternodeSync;
 
 class CMasternodeSync
 {
-public:
+private:
+    mutable CCriticalSection cs_masternode_list;
     std::map<uint256, int> mapSeenSyncMNB;
+    int64_t lastMasternodeList;
+
+    mutable CCriticalSection cs_masternode_winner;
     std::map<uint256, int> mapSeenSyncMNW;
+    int64_t lastMasternodeWinner;
+
+public:
     std::map<uint256, int> mapSeenSyncBudget;
 
-    int64_t lastMasternodeList;
-    int64_t lastMasternodeWinner;
     int64_t lastBudgetItem;
     int64_t lastFailure;
     int nCountFailures;
@@ -60,7 +67,11 @@ public:
     CMasternodeSync();
 
     void AddedMasternodeList(uint256 hash);
+    void ForgetMasternodeList(const uint256& hash);
+    int64_t GetLastMasternodeList() const;
     void AddedMasternodeWinner(uint256 hash);
+    void ForgetMasternodeWinner(const uint256& hash);
+    int64_t GetLastMasternodeWinner() const;
     void AddedBudgetItem(uint256 hash);
     void GetNextAsset();
     std::string GetSyncStatus();

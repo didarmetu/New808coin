@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "masternodeman.h"
+#include "main.h"
 #include "activemasternode.h"
 #include "masternode-payments.h"
 #include "masternode-helpers.h"
@@ -215,18 +216,25 @@ bool CMasternodeMan::Add(CMasternode& mn)
 
 void CMasternodeMan::AskForMN(CNode* pnode, CTxIn& vin)
 {
-    std::map<COutPoint, int64_t>::iterator i = mWeAskedForMasternodeListEntry.find(vin.prevout);
-    if (i != mWeAskedForMasternodeListEntry.end()) {
-        int64_t t = (*i).second;
-        if (GetTime() < t) return; // we've asked recently
+    {
+        LOCK(cs);
+
+        const int64_t now = GetTime();
+
+        const auto it =
+            mWeAskedForMasternodeListEntry.find(vin.prevout);
+
+        if (it != mWeAskedForMasternodeListEntry.end() &&
+            now < it->second)
+            return;
+
+        mWeAskedForMasternodeListEntry[vin.prevout] =
+            now + MASTERNODE_MIN_MNP_SECONDS;
     }
 
-    // ask for the mnb info once from the node that sent mnp
-
+    // Send the request without holding the manager lock.
     LogPrint("masternode", "CMasternodeMan::AskForMN - Asking node for missing entry, vin: %s\n", vin.prevout.hash.ToString());
     pnode->PushMessage("dseg", vin);
-    int64_t askAgain = GetTime() + MASTERNODE_MIN_MNP_SECONDS;
-    mWeAskedForMasternodeListEntry[vin.prevout] = askAgain;
 }
 
 void CMasternodeMan::Check()
@@ -259,7 +267,7 @@ void CMasternodeMan::CheckAndRemove(bool forceExpiredRemoval)
             map<uint256, CMasternodeBroadcast>::iterator it3 = mapSeenMasternodeBroadcast.begin();
             while (it3 != mapSeenMasternodeBroadcast.end()) {
                 if ((*it3).second.vin == (*it).vin) {
-                    masternodeSync.mapSeenSyncMNB.erase((*it3).first);
+                    masternodeSync.ForgetMasternodeList((*it3).first);
                     mapSeenMasternodeBroadcast.erase(it3++);
                 } else {
                     ++it3;
@@ -316,8 +324,8 @@ void CMasternodeMan::CheckAndRemove(bool forceExpiredRemoval)
     map<uint256, CMasternodeBroadcast>::iterator it3 = mapSeenMasternodeBroadcast.begin();
     while (it3 != mapSeenMasternodeBroadcast.end()) {
         if ((*it3).second.lastPing.sigTime < GetTime() - (MASTERNODE_REMOVAL_SECONDS * 2)) {
-            mapSeenMasternodeBroadcast.erase(it3++);
-            masternodeSync.mapSeenSyncMNB.erase((*it3).second.GetHash());
+            masternodeSync.ForgetMasternodeList(it3->first);
+            it3 = mapSeenMasternodeBroadcast.erase(it3);
         } else {
             ++it3;
         }
@@ -347,6 +355,8 @@ void CMasternodeMan::Clear()
 
 int CMasternodeMan::stable_size ()
 {
+    LOCK(cs);
+
     int nStable_size = 0;
     int nMinProtocol = ActiveProtocol();
     int64_t nMasternode_Min_Age = GetSporkValue(SPORK_16_MN_WINNER_MINIMUM_AGE);
@@ -374,6 +384,8 @@ int CMasternodeMan::stable_size ()
 
 int CMasternodeMan::CountEnabled(int protocolVersion)
 {
+    LOCK(cs);
+
     int i = 0;
     protocolVersion = protocolVersion == -1 ? masternodePayments.GetMinMasternodePaymentsProto() : protocolVersion;
 
@@ -388,6 +400,8 @@ int CMasternodeMan::CountEnabled(int protocolVersion)
 
 void CMasternodeMan::CountNetworks(int protocolVersion, int& ipv4, int& ipv6, int& onion)
 {
+    LOCK(cs);
+
     protocolVersion = protocolVersion == -1 ? masternodePayments.GetMinMasternodePaymentsProto() : protocolVersion;
 
     BOOST_FOREACH (CMasternode& mn, vMasternodes) {
@@ -413,23 +427,37 @@ void CMasternodeMan::CountNetworks(int protocolVersion, int& ipv4, int& ipv6, in
 
 void CMasternodeMan::DsegUpdate(CNode* pnode)
 {
-    LOCK(cs);
+    bool requestedTooRecently = false;
 
-    if (Params().NetworkID() == CBaseChainParams::MAIN) {
-        if (!(pnode->addr.IsRFC1918() || pnode->addr.IsLocal())) {
-            std::map<CNetAddr, int64_t>::iterator it = mWeAskedForMasternodeList.find(pnode->addr);
-            if (it != mWeAskedForMasternodeList.end()) {
-                if (GetTime() < (*it).second) {
-                    LogPrint("masternode", "dseg - we already asked peer %i for the list; skipping...\n", pnode->GetId());
-                    return;
-                }
-            }
+    {
+        LOCK(cs);
+
+        const int64_t now = GetTime();
+
+        if (Params().NetworkID() == CBaseChainParams::MAIN &&
+            !(pnode->addr.IsRFC1918() || pnode->addr.IsLocal())) {
+
+            const auto it =
+                mWeAskedForMasternodeList.find(pnode->addr);
+
+            requestedTooRecently =
+                it != mWeAskedForMasternodeList.end() &&
+                now < it->second;
+        }
+
+        if (!requestedTooRecently) {
+            mWeAskedForMasternodeList[pnode->addr] =
+                now + MASTERNODES_DSEG_SECONDS;
         }
     }
 
+    if (requestedTooRecently) {
+        LogPrint("masternode", "dseg - we already asked peer %i for the list; skipping...\n", pnode->GetId());
+        return;
+    }
+
+    // Send the request outside the manager lock.
     pnode->PushMessage("dseg", CTxIn());
-    int64_t askAgain = GetTime() + MASTERNODES_DSEG_SECONDS;
-    mWeAskedForMasternodeList[pnode->addr] = askAgain;
 }
 
 CMasternode* CMasternodeMan::Find(const CScript& payee)
@@ -457,6 +485,339 @@ CMasternode* CMasternodeMan::Find(const CTxIn& vin)
 }
 
 
+bool CMasternodeMan::GetCheckedMasternodeSnapshot(
+    const CPubKey& pubKeyMasternode,
+    CMasternode& snapshot)
+{
+    LOCK(cs);
+
+    for (auto& mn : vMasternodes) {
+        if (mn.pubKeyMasternode != pubKeyMasternode)
+            continue;
+
+        mn.Check();
+        snapshot = mn;
+        return true;
+    }
+
+    return false;
+}
+
+bool CMasternodeMan::UpdateExistingMasternodeBroadcast(
+    CMasternodeBroadcast& broadcast)
+{
+    bool relayPing = false;
+    bool relayBroadcast = false;
+    bool notifySync = false;
+
+    {
+        LOCK2(cs_main, cs);
+
+        CMasternode* pmn = Find(broadcast.vin);
+
+        if (pmn == NULL)
+            return true;
+
+        if (pmn->sigTime > broadcast.sigTime) {
+            LogPrint("masternode",
+                "mnb - Bad sigTime %d for Masternode %s (existing broadcast is at %d)\n",
+                broadcast.sigTime,
+                broadcast.vin.prevout.hash.ToString(),
+                pmn->sigTime);
+
+            return false;
+        }
+
+        if (!pmn->IsEnabled())
+            return true;
+
+        if (pmn->pubKeyCollateralAddress ==
+                broadcast.pubKeyCollateralAddress &&
+            !pmn->IsBroadcastedWithin(
+                MASTERNODE_MIN_MNB_SECONDS)) {
+
+            LogPrint("masternode",
+                "mnb - Got updated entry for %s\n",
+                broadcast.vin.prevout.hash.ToString());
+
+            if (pmn->UpdateFromNewBroadcast(
+                    broadcast, &relayPing)) {
+
+                pmn->Check();
+                relayBroadcast = pmn->IsEnabled();
+            }
+
+            notifySync = true;
+        }
+    }
+
+    // Relay outside the locally acquired manager lock.
+    if (relayPing)
+        broadcast.lastPing.Relay();
+
+    if (relayBroadcast)
+        broadcast.Relay();
+
+    if (notifySync)
+        masternodeSync.AddedMasternodeList(
+            broadcast.GetHash());
+
+    return true;
+}
+
+bool CMasternodeMan::ValidateIncomingPing(
+    CMasternodePing& ping,
+    int& nDos,
+    bool fRequireEnabled)
+{
+    LOCK2(cs_main, cs);
+
+    const CTxIn& vin = ping.vin;
+    const uint256& blockHash = ping.blockHash;
+    const int64_t sigTime = ping.sigTime;
+    std::vector<unsigned char>& vchSig = ping.vchSig;
+
+    if (sigTime > GetAdjustedTime() + 60 * 60) {
+        LogPrint("masternode","CMasternodePing::CheckAndUpdate - Signature rejected, too far into the future %s\n", vin.prevout.hash.ToString());
+        nDos = 1;
+        return false;
+    }
+
+    if (sigTime <= GetAdjustedTime() - 60 * 60) {
+        LogPrint("masternode","CMasternodePing::CheckAndUpdate - Signature rejected, too far into the past %s - %d %d \n", vin.prevout.hash.ToString(), sigTime, GetAdjustedTime());
+        nDos = 1;
+        return false;
+    }
+
+    LogPrint("masternode","CMasternodePing::CheckAndUpdate - New Ping - %s - %lli\n", blockHash.ToString(), sigTime);
+
+    // see if we have this Masternode
+    CMasternode* pmn = Find(vin);
+    if (pmn != NULL && pmn->protocolVersion >= masternodePayments.GetMinMasternodePaymentsProto()) {
+        if (fRequireEnabled && !pmn->IsEnabled()) return false;
+
+        // LogPrint("masternode","mnping - Found corresponding mn for vin: %s\n", vin.ToString());
+        // update only if there is no known ping for this masternode or
+        // last ping was more then MASTERNODE_MIN_MNP_SECONDS-60 ago comparing to this one
+        if (!pmn->IsPingedWithin(MASTERNODE_MIN_MNP_SECONDS - 60, sigTime)) {
+            std::string strMessage = vin.ToString() + blockHash.ToString() + boost::lexical_cast<std::string>(sigTime);
+
+            std::string errorMessage = "";
+            if (!masternodeSigner.VerifyMessage(pmn->pubKeyMasternode, vchSig, strMessage, errorMessage)) {
+                LogPrint("masternode","CMasternodePing::CheckAndUpdate - Got bad Masternode address signature %s\n", vin.prevout.hash.ToString());
+                nDos = 33;
+                return false;
+            }
+
+            BlockMap::iterator mi = mapBlockIndex.find(blockHash);
+            if (mi != mapBlockIndex.end() && (*mi).second) {
+                if ((*mi).second->nHeight < chainActive.Height() - 24) {
+                    LogPrint("masternode","CMasternodePing::CheckAndUpdate - Masternode %s block hash %s is too old\n", vin.prevout.hash.ToString(), blockHash.ToString());
+                    // Do nothing here (no Masternode update, no mnping relay)
+                    // Let this node to be visible but fail to accept mnping
+
+                    return false;
+                }
+            } else {
+                if (fDebug) LogPrint("masternode","CMasternodePing::CheckAndUpdate - Masternode %s block hash %s is unknown\n", vin.prevout.hash.ToString(), blockHash.ToString());
+                // maybe we stuck so we shouldn't ban this node, just fail to accept it
+                // TODO: or should we also request this block?
+
+                return false;
+            }
+
+            pmn->lastPing = ping;
+
+            // Update the cached broadcast through the manager.
+            CMasternodeBroadcast mnb(*pmn);
+            uint256 hash = mnb.GetHash();
+            UpdateSeenMasternodeBroadcastPing(hash, ping);
+
+            pmn->Check(true);
+            if (!pmn->IsEnabled()) return false;
+
+            LogPrint("masternode", "CMasternodePing::CheckAndUpdate - Masternode ping accepted, vin: %s\n", vin.prevout.hash.ToString());
+
+
+
+            return true;
+        }
+        LogPrint("masternode", "CMasternodePing::CheckAndUpdate - Masternode ping arrived too early, vin: %s\n", vin.prevout.hash.ToString());
+        //nDos = 1; //disable, this is happening frequently and causing banned peers
+        return false;
+    }
+    LogPrint("masternode", "CMasternodePing::CheckAndUpdate - Couldn't find compatible Masternode entry, vin: %s\n", vin.prevout.hash.ToString());
+
+    return false;
+}
+
+bool CMasternodeMan::HasMasternode(
+    const CTxIn& vin) const
+{
+    LOCK(cs);
+
+    for (const auto& mn : vMasternodes) {
+        if (mn.vin.prevout == vin.prevout)
+            return true;
+    }
+
+    return false;
+}
+
+bool CMasternodeMan::GetMasternodeSnapshot(
+    const CPubKey& pubKeyMasternode,
+    CMasternode& snapshot)
+{
+    LOCK(cs);
+
+    for (const auto& mn : vMasternodes) {
+        if (mn.pubKeyMasternode == pubKeyMasternode) {
+            snapshot = mn;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool CMasternodeMan::GetMasternodeSnapshot(
+    const CTxIn& vin,
+    CMasternode& snapshot)
+{
+    LOCK(cs);
+
+    BOOST_FOREACH (CMasternode& mn, vMasternodes) {
+        if (mn.vin.prevout == vin.prevout) {
+            snapshot = mn;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+CMasternodeMan::LocalPingResult
+CMasternodeMan::UpdateLocalMasternodePing(
+    CMasternodePing& ping,
+    const CPubKey& expectedKey,
+    int64_t minPingInterval)
+{
+    LOCK(cs);
+
+    BOOST_FOREACH (CMasternode& mn, vMasternodes) {
+        if (mn.vin.prevout != ping.vin.prevout)
+            continue;
+
+        if (mn.pubKeyMasternode != expectedKey)
+            return PING_KEY_MISMATCH;
+
+        if (mn.IsPingedWithin(
+                minPingInterval, ping.sigTime))
+            return PING_TOO_EARLY;
+
+        mn.lastPing = ping;
+
+        mapSeenMasternodePing.insert(
+            std::make_pair(ping.GetHash(), ping));
+
+        CMasternodeBroadcast mnb(mn);
+
+        const uint256 hash = mnb.GetHash();
+
+        std::map<uint256, CMasternodeBroadcast>::iterator it =
+            mapSeenMasternodeBroadcast.find(hash);
+
+        if (it != mapSeenMasternodeBroadcast.end())
+            it->second.lastPing = ping;
+
+        return PING_UPDATED;
+    }
+
+    return PING_NOT_FOUND;
+}
+
+bool CMasternodeMan::HasSeenMasternodePing(
+    const uint256& hash) const
+{
+    LOCK(cs);
+    return mapSeenMasternodePing.count(hash) != 0;
+}
+
+bool CMasternodeMan::HasSeenMasternodeBroadcast(
+    const uint256& hash) const
+{
+    LOCK(cs);
+    return mapSeenMasternodeBroadcast.count(hash) != 0;
+}
+
+bool CMasternodeMan::GetSeenMasternodePing(
+    const uint256& hash,
+    CMasternodePing& ping) const
+{
+    LOCK(cs);
+
+    const auto it = mapSeenMasternodePing.find(hash);
+
+    if (it == mapSeenMasternodePing.end())
+        return false;
+
+    ping = it->second;
+    return true;
+}
+
+bool CMasternodeMan::GetSeenMasternodeBroadcast(
+    const uint256& hash,
+    CMasternodeBroadcast& broadcast) const
+{
+    LOCK(cs);
+
+    const auto it = mapSeenMasternodeBroadcast.find(hash);
+
+    if (it == mapSeenMasternodeBroadcast.end())
+        return false;
+
+    broadcast = it->second;
+    return true;
+}
+
+bool CMasternodeMan::RememberMasternodePing(
+    CMasternodePing& ping)
+{
+    LOCK(cs);
+
+    return mapSeenMasternodePing.insert(
+        std::make_pair(ping.GetHash(), ping)).second;
+}
+
+bool CMasternodeMan::RememberMasternodeBroadcast(
+    CMasternodeBroadcast& broadcast)
+{
+    LOCK(cs);
+
+    return mapSeenMasternodeBroadcast.insert(
+        std::make_pair(
+            broadcast.GetHash(), broadcast)).second;
+}
+
+void CMasternodeMan::ForgetMasternodeBroadcast(
+    const uint256& hash)
+{
+    LOCK(cs);
+    mapSeenMasternodeBroadcast.erase(hash);
+}
+
+void CMasternodeMan::UpdateSeenMasternodeBroadcastPing(
+    const uint256& hash,
+    const CMasternodePing& ping)
+{
+    LOCK(cs);
+
+    auto it = mapSeenMasternodeBroadcast.find(hash);
+
+    if (it != mapSeenMasternodeBroadcast.end())
+        it->second.lastPing = ping;
+}
+
 CMasternode* CMasternodeMan::Find(const CPubKey& pubKeyMasternode)
 {
     LOCK(cs);
@@ -473,7 +834,7 @@ CMasternode* CMasternodeMan::Find(const CPubKey& pubKeyMasternode)
 //
 CMasternode* CMasternodeMan::GetNextMasternodeInQueueForPayment(int nBlockHeight, bool fFilterSigTime, int& nCount)
 {
-    LOCK(cs);
+    LOCK2(cs_main, cs);
 
     CMasternode* pBestMasternode = NULL;
     std::vector<pair<int64_t, CTxIn> > vecMasternodeLastPaid;
@@ -532,6 +893,25 @@ CMasternode* CMasternodeMan::GetNextMasternodeInQueueForPayment(int nBlockHeight
     return pBestMasternode;
 }
 
+bool CMasternodeMan::GetNextMasternodePaymentSnapshot(
+    int nBlockHeight,
+    bool fFilterSigTime,
+    int& nCount,
+    CMasternode& snapshot)
+{
+    LOCK2(cs_main, cs);
+
+    CMasternode* pmn =
+        GetNextMasternodeInQueueForPayment(
+            nBlockHeight, fFilterSigTime, nCount);
+
+    if (pmn == NULL)
+        return false;
+
+    snapshot = *pmn;
+    return true;
+}
+
 CMasternode* CMasternodeMan::FindRandomNotInVec(std::vector<CTxIn>& vecToExclude, int protocolVersion)
 {
     LOCK(cs);
@@ -566,6 +946,8 @@ CMasternode* CMasternodeMan::FindRandomNotInVec(std::vector<CTxIn>& vecToExclude
 
 CMasternode* CMasternodeMan::GetCurrentMasterNode(int mod, int64_t nBlockHeight, int minProtocol)
 {
+    LOCK2(cs_main, cs);
+
     int64_t score = 0;
     CMasternode* winner = NULL;
 
@@ -588,8 +970,29 @@ CMasternode* CMasternodeMan::GetCurrentMasterNode(int mod, int64_t nBlockHeight,
     return winner;
 }
 
+bool CMasternodeMan::GetCurrentMasternodeSnapshot(
+    CMasternode& snapshot,
+    int mod,
+    int64_t nBlockHeight,
+    int minProtocol)
+{
+    LOCK2(cs_main, cs);
+
+    CMasternode* winner =
+        GetCurrentMasterNode(
+            mod, nBlockHeight, minProtocol);
+
+    if (winner == NULL)
+        return false;
+
+    snapshot = *winner;
+    return true;
+}
+
 int CMasternodeMan::GetMasternodeRank(const CTxIn& vin, int64_t nBlockHeight, int minProtocol, bool fOnlyActive)
 {
+    LOCK2(cs_main, cs);
+
     std::vector<pair<int64_t, CTxIn> > vecMasternodeScores;
     int64_t nMasternode_Min_Age = GetSporkValue(SPORK_16_MN_WINNER_MINIMUM_AGE);
     int64_t nMasternode_Age = 0;
@@ -637,6 +1040,8 @@ int CMasternodeMan::GetMasternodeRank(const CTxIn& vin, int64_t nBlockHeight, in
 
 std::vector<pair<int, CMasternode> > CMasternodeMan::GetMasternodeRanks(int64_t nBlockHeight, int minProtocol)
 {
+    LOCK2(cs_main, cs);
+
     std::vector<pair<int64_t, CMasternode> > vecMasternodeScores;
     std::vector<pair<int, CMasternode> > vecMasternodeRanks;
 
@@ -674,6 +1079,8 @@ std::vector<pair<int, CMasternode> > CMasternodeMan::GetMasternodeRanks(int64_t 
 
 CMasternode* CMasternodeMan::GetMasternodeByRank(int nRank, int64_t nBlockHeight, int minProtocol, bool fOnlyActive)
 {
+    LOCK2(cs_main, cs);
+
     std::vector<pair<int64_t, CTxIn> > vecMasternodeScores;
 
     // scan for winner
@@ -729,11 +1136,10 @@ void CMasternodeMan::ProcessMessage(CNode* pfrom, std::string& strCommand, CData
         CMasternodeBroadcast mnb;
         vRecv >> mnb;
 
-        if (mapSeenMasternodeBroadcast.count(mnb.GetHash())) { //seen
+        if (!RememberMasternodeBroadcast(mnb)) {
             masternodeSync.AddedMasternodeList(mnb.GetHash());
             return;
         }
-        mapSeenMasternodeBroadcast.insert(make_pair(mnb.GetHash(), mnb));
 
         int nDoS = 0;
         if (!mnb.CheckAndUpdate(nDoS)) {
@@ -771,8 +1177,8 @@ void CMasternodeMan::ProcessMessage(CNode* pfrom, std::string& strCommand, CData
 
         LogPrint("masternode", "mnp - Masternode ping, vin: %s\n", mnp.vin.prevout.hash.ToString());
 
-        if (mapSeenMasternodePing.count(mnp.GetHash())) return; //seen
-        mapSeenMasternodePing.insert(make_pair(mnp.GetHash(), mnp));
+        if (!RememberMasternodePing(mnp))
+            return;
 
         int nDoS = 0;
         if (mnp.CheckAndUpdate(nDoS)) return;
@@ -781,10 +1187,9 @@ void CMasternodeMan::ProcessMessage(CNode* pfrom, std::string& strCommand, CData
             // if anything significant failed, mark that node
             Misbehaving(pfrom->GetId(), nDoS);
         } else {
-            // if nothing significant failed, search existing Masternode list
-            CMasternode* pmn = Find(mnp.vin);
-            // if it's known, don't ask for the mnb, just return
-            if (pmn != NULL) return;
+            // Known identities do not require another broadcast request.
+            if (HasMasternode(mnp.vin))
+                return;
         }
 
         // something significant is broken or mn is unknown,
@@ -801,24 +1206,46 @@ void CMasternodeMan::ProcessMessage(CNode* pfrom, std::string& strCommand, CData
             bool isLocal = (pfrom->addr.IsRFC1918() || pfrom->addr.IsLocal());
 
             if (!isLocal && Params().NetworkID() == CBaseChainParams::MAIN) {
-                std::map<CNetAddr, int64_t>::iterator i = mAskedUsForMasternodeList.find(pfrom->addr);
-                if (i != mAskedUsForMasternodeList.end()) {
-                    int64_t t = (*i).second;
-                    if (GetTime() < t) {
-                        Misbehaving(pfrom->GetId(), 34);
-                        LogPrint("masternode","dseg - peer already asked me for the list\n");
-                        return;
+                bool requestedTooRecently = false;
+
+                {
+                    LOCK(cs);
+
+                    const int64_t now = GetTime();
+
+                    const auto it =
+                        mAskedUsForMasternodeList.find(pfrom->addr);
+
+                    requestedTooRecently =
+                        it != mAskedUsForMasternodeList.end() &&
+                        now < it->second;
+
+                    if (!requestedTooRecently) {
+                        mAskedUsForMasternodeList[pfrom->addr] =
+                            now + MASTERNODES_DSEG_SECONDS;
                     }
                 }
-                int64_t askAgain = GetTime() + MASTERNODES_DSEG_SECONDS;
-                mAskedUsForMasternodeList[pfrom->addr] = askAgain;
+
+                if (requestedTooRecently) {
+                    Misbehaving(pfrom->GetId(), 34);
+                    LogPrint("masternode","dseg - peer already asked me for the list\n");
+                    return;
+                }
             }
         } //else, asking for a specific node which is ok
 
 
         int nInvCount = 0;
 
-        BOOST_FOREACH (CMasternode& mn, vMasternodes) {
+        // Copy the list under protection, then send inventory
+        // without holding the masternode manager lock.
+        std::vector<CMasternode> masternodeSnapshot;
+        {
+            LOCK(cs);
+            masternodeSnapshot = vMasternodes;
+        }
+
+        BOOST_FOREACH (CMasternode& mn, masternodeSnapshot) {
             if (mn.addr.IsRFC1918()) continue; //local network
 
             if (mn.IsEnabled()) {
@@ -829,7 +1256,7 @@ void CMasternodeMan::ProcessMessage(CNode* pfrom, std::string& strCommand, CData
                     pfrom->PushInventory(CInv(MSG_MASTERNODE_ANNOUNCE, hash));
                     nInvCount++;
 
-                    if (!mapSeenMasternodeBroadcast.count(hash)) mapSeenMasternodeBroadcast.insert(make_pair(hash, mnb));
+                    RememberMasternodeBroadcast(mnb);
 
                     if (vin == mn.vin) {
                         LogPrint("masternode", "dseg - Sent 1 Masternode entry to peer %i\n", pfrom->GetId());
@@ -844,6 +1271,31 @@ void CMasternodeMan::ProcessMessage(CNode* pfrom, std::string& strCommand, CData
             LogPrint("masternode", "dseg - Sent %d Masternode entries to peer %i\n", nInvCount, pfrom->GetId());
         }
     }
+}
+
+bool CMasternodeMan::KeepEnabledOrRemoveInactive(
+    const CTxIn& vin)
+{
+    LOCK(cs);
+
+    for (auto it = vMasternodes.begin();
+         it != vMasternodes.end(); ++it) {
+
+        if (it->vin.prevout != vin.prevout)
+            continue;
+
+        if (it->IsEnabled())
+            return true;
+
+        LogPrint("masternode",
+            "CMasternodeMan: Removing inactive Masternode %s\n",
+            it->vin.prevout.hash.ToString());
+
+        vMasternodes.erase(it);
+        return false;
+    }
+
+    return false;
 }
 
 void CMasternodeMan::Remove(CTxIn vin)
@@ -861,27 +1313,47 @@ void CMasternodeMan::Remove(CTxIn vin)
     }
 }
 
-void CMasternodeMan::UpdateMasternodeList(CMasternodeBroadcast mnb)
+void CMasternodeMan::UpdateMasternodeList(
+    CMasternodeBroadcast mnb,
+    bool notifySync)
 {
-    LOCK(cs);
-    mapSeenMasternodePing.insert(std::make_pair(mnb.lastPing.GetHash(), mnb.lastPing));
-    mapSeenMasternodeBroadcast.insert(std::make_pair(mnb.GetHash(), mnb));
+    bool relayPing = false;
+    bool listUpdated = false;
 
-    LogPrint("masternode","CMasternodeMan::UpdateMasternodeList -- masternode=%s\n", mnb.vin.prevout.ToStringShort());
+    {
+        LOCK2(cs_main, cs);
 
-    CMasternode* pmn = Find(mnb.vin);
-    if (pmn == NULL) {
-        CMasternode mn(mnb);
-        if (Add(mn)) {
-            masternodeSync.AddedMasternodeList(mnb.GetHash());
+        mapSeenMasternodePing.insert(
+            std::make_pair(mnb.lastPing.GetHash(), mnb.lastPing));
+
+        mapSeenMasternodeBroadcast.insert(
+            std::make_pair(mnb.GetHash(), mnb));
+
+        LogPrint("masternode","CMasternodeMan::UpdateMasternodeList -- masternode=%s\n", mnb.vin.prevout.ToStringShort());
+
+        CMasternode* pmn = Find(mnb.vin);
+
+        if (pmn == NULL) {
+            CMasternode mn(mnb);
+            listUpdated = Add(mn);
+        } else {
+            listUpdated =
+                pmn->UpdateFromNewBroadcast(mnb, &relayPing);
         }
-    } else if (pmn->UpdateFromNewBroadcast(mnb)) {
-        masternodeSync.AddedMasternodeList(mnb.GetHash());
     }
+
+    // Relay accepted embedded pings outside the manager lock.
+    if (relayPing)
+        mnb.lastPing.Relay();
+
+    if (listUpdated && notifySync)
+        masternodeSync.AddedMasternodeList(mnb.GetHash());
 }
 
 std::string CMasternodeMan::ToString() const
 {
+    LOCK(cs);
+
     std::ostringstream info;
 
     info << "Masternodes: " << (int)vMasternodes.size() << ", peers who asked us for Masternode list: " << (int)mAskedUsForMasternodeList.size() << ", peers we asked for Masternode list: " << (int)mWeAskedForMasternodeList.size() << ", entries in Masternode list we asked for: " << (int)mWeAskedForMasternodeListEntry.size();

@@ -410,8 +410,7 @@ UniValue mnbudgetvote(const UniValue& params, bool fHelp)
                 break;
             }
 
-            CMasternode* pmn = mnodeman.Find(activeMasternode.vin);
-            if (pmn == NULL) {
+            if (!mnodeman.HasMasternode(activeMasternode.vin)) {
                 failed++;
                 statusObj.push_back(Pair("node", "local"));
                 statusObj.push_back(Pair("result", "failed"));
@@ -477,7 +476,11 @@ UniValue mnbudgetvote(const UniValue& params, bool fHelp)
                 continue;
             }
 
-            CMasternode* pmn = mnodeman.Find(pubKeyMasternode);
+            CMasternode pmnLocalSnapshot;
+            CMasternode* pmn =
+                mnodeman.GetMasternodeSnapshot(
+                    pubKeyMasternode, pmnLocalSnapshot)
+                ? &pmnLocalSnapshot : NULL;
             if (pmn == NULL) {
                 failed++;
                 statusObj.push_back(Pair("node", mne.getAlias()));
@@ -551,7 +554,11 @@ UniValue mnbudgetvote(const UniValue& params, bool fHelp)
                 continue;
             }
 
-            CMasternode* pmn = mnodeman.Find(pubKeyMasternode);
+            CMasternode pmnLocalSnapshot;
+            CMasternode* pmn =
+                mnodeman.GetMasternodeSnapshot(
+                    pubKeyMasternode, pmnLocalSnapshot)
+                ? &pmnLocalSnapshot : NULL;
             if(pmn == NULL)
             {
                 failed++;
@@ -832,8 +839,7 @@ UniValue mnbudgetrawvote(const UniValue& params, bool fHelp)
     if (fInvalid)
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Malformed base64 encoding");
 
-    CMasternode* pmn = mnodeman.Find(vin);
-    if (pmn == NULL) {
+    if (!mnodeman.HasMasternode(vin)) {
         return "Failure to find masternode in list : " + vin.ToString();
     }
 
@@ -904,7 +910,11 @@ UniValue mnfinalbudget(const UniValue& params, bool fHelp)
                 continue;
             }
 
-            CMasternode* pmn = mnodeman.Find(pubKeyMasternode);
+            CMasternode pmnLocalSnapshot;
+            CMasternode* pmn =
+                mnodeman.GetMasternodeSnapshot(
+                    pubKeyMasternode, pmnLocalSnapshot)
+                ? &pmnLocalSnapshot : NULL;
             if (pmn == NULL) {
                 failed++;
                 statusObj.push_back(Pair("result", "failed"));
@@ -958,8 +968,7 @@ UniValue mnfinalbudget(const UniValue& params, bool fHelp)
         if (!masternodeSigner.SetKey(strMasterNodePrivKey, errorMessage, keyMasternode, pubKeyMasternode))
             return "Error upon calling SetKey";
 
-        CMasternode* pmn = mnodeman.Find(activeMasternode.vin);
-        if (pmn == NULL) {
+        if (!mnodeman.HasMasternode(activeMasternode.vin)) {
             return "Failure to find masternode in list : " + activeMasternode.vin.ToString();
         }
 

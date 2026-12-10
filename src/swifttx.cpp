@@ -295,7 +295,11 @@ bool ProcessConsensusVote(CNode* pnode, CConsensusVote& ctx)
 {
     int n = mnodeman.GetMasternodeRank(ctx.vinMasternode, ctx.nBlockHeight, MIN_SWIFTTX_PROTO_VERSION);
 
-    CMasternode* pmn = mnodeman.Find(ctx.vinMasternode);
+    CMasternode pmnLocalSnapshot;
+    CMasternode* pmn =
+        mnodeman.GetMasternodeSnapshot(
+            ctx.vinMasternode, pmnLocalSnapshot)
+        ? &pmnLocalSnapshot : NULL;
     if (pmn != NULL)
         LogPrint("swifttx", "SwiftTX::ProcessConsensusVote - Masternode ADDR %s %d\n", pmn->addr.ToString().c_str(), n);
 
@@ -462,7 +466,11 @@ bool CConsensusVote::SignatureValid()
     std::string strMessage = txHash.ToString().c_str() + boost::lexical_cast<std::string>(nBlockHeight);
     //LogPrintf("verify strMessage %s \n", strMessage.c_str());
 
-    CMasternode* pmn = mnodeman.Find(vinMasternode);
+    CMasternode pmnLocalSnapshot;
+    CMasternode* pmn =
+        mnodeman.GetMasternodeSnapshot(
+            vinMasternode, pmnLocalSnapshot)
+        ? &pmnLocalSnapshot : NULL;
 
     if (pmn == NULL) {
         LogPrintf("SwiftTX::CConsensusVote::SignatureValid() - Unknown Masternode\n");

@@ -62,11 +62,19 @@ bool CMasternodeSync::IsBlockchainSynced()
 
 void CMasternodeSync::Reset()
 {
-    lastMasternodeList = 0;
-    lastMasternodeWinner = 0;
+    {
+        LOCK(cs_masternode_list);
+        lastMasternodeList = 0;
+        mapSeenSyncMNB.clear();
+    }
+
+    {
+        LOCK(cs_masternode_winner);
+        lastMasternodeWinner = 0;
+        mapSeenSyncMNW.clear();
+    }
+
     lastBudgetItem = 0;
-    mapSeenSyncMNB.clear();
-    mapSeenSyncMNW.clear();
     mapSeenSyncBudget.clear();
     lastFailure = 0;
     nCountFailures = 0;
@@ -85,7 +93,12 @@ void CMasternodeSync::Reset()
 
 void CMasternodeSync::AddedMasternodeList(uint256 hash)
 {
-    if (mnodeman.mapSeenMasternodeBroadcast.count(hash)) {
+    const bool known =
+        mnodeman.HasSeenMasternodeBroadcast(hash);
+
+    LOCK(cs_masternode_list);
+
+    if (known) {
         if (mapSeenSyncMNB[hash] < MASTERNODE_SYNC_THRESHOLD) {
             lastMasternodeList = GetTime();
             mapSeenSyncMNB[hash]++;
@@ -96,9 +109,27 @@ void CMasternodeSync::AddedMasternodeList(uint256 hash)
     }
 }
 
+void CMasternodeSync::ForgetMasternodeList(
+    const uint256& hash)
+{
+    LOCK(cs_masternode_list);
+    mapSeenSyncMNB.erase(hash);
+}
+
+int64_t CMasternodeSync::GetLastMasternodeList() const
+{
+    LOCK(cs_masternode_list);
+    return lastMasternodeList;
+}
+
 void CMasternodeSync::AddedMasternodeWinner(uint256 hash)
 {
-    if (masternodePayments.HasWinningMasternode(hash)) {
+    const bool known =
+        masternodePayments.HasWinningMasternode(hash);
+
+    LOCK(cs_masternode_winner);
+
+    if (known) {
         if (mapSeenSyncMNW[hash] < MASTERNODE_SYNC_THRESHOLD) {
             lastMasternodeWinner = GetTime();
             mapSeenSyncMNW[hash]++;
@@ -107,6 +138,19 @@ void CMasternodeSync::AddedMasternodeWinner(uint256 hash)
         lastMasternodeWinner = GetTime();
         mapSeenSyncMNW.insert(make_pair(hash, 1));
     }
+}
+
+void CMasternodeSync::ForgetMasternodeWinner(
+    const uint256& hash)
+{
+    LOCK(cs_masternode_winner);
+    mapSeenSyncMNW.erase(hash);
+}
+
+int64_t CMasternodeSync::GetLastMasternodeWinner() const
+{
+    LOCK(cs_masternode_winner);
+    return lastMasternodeWinner;
 }
 
 void CMasternodeSync::AddedBudgetItem(uint256 hash)
@@ -296,6 +340,8 @@ void CMasternodeSync::Process()
 
         if (pnode->nVersion >= masternodePayments.GetMinMasternodePaymentsProto()) {
             if (RequestedMasternodeAssets == MASTERNODE_SYNC_LIST) {
+                const int64_t lastMasternodeList =
+                    GetLastMasternodeList();
                 LogPrint("masternode", "CMasternodeSync::Process() - lastMasternodeList %lld (GetTime() - MASTERNODE_SYNC_TIMEOUT) %lld\n", lastMasternodeList, GetTime() - MASTERNODE_SYNC_TIMEOUT);
                 if (lastMasternodeList > 0 && lastMasternodeList < GetTime() - MASTERNODE_SYNC_TIMEOUT * 2 && RequestedMasternodeAttempt >= MASTERNODE_SYNC_THRESHOLD) { //hasn't received a new item in the last five seconds, so we'll move to the
                     GetNextAsset();
@@ -328,7 +374,10 @@ void CMasternodeSync::Process()
             }
 
             if (RequestedMasternodeAssets == MASTERNODE_SYNC_MNW) {
-                if (lastMasternodeWinner > 0 && lastMasternodeWinner < GetTime() - MASTERNODE_SYNC_TIMEOUT * 2 && RequestedMasternodeAttempt >= MASTERNODE_SYNC_THRESHOLD) { //hasn't received a new item in the last five seconds, so we'll move to the
+                const int64_t winnerTimestamp =
+                    GetLastMasternodeWinner();
+
+                if (winnerTimestamp > 0 && winnerTimestamp < GetTime() - MASTERNODE_SYNC_TIMEOUT * 2 && RequestedMasternodeAttempt >= MASTERNODE_SYNC_THRESHOLD) { //hasn't received a new item in the last five seconds, so we'll move to the
                     GetNextAsset();
                     return;
                 }
@@ -337,7 +386,7 @@ void CMasternodeSync::Process()
                 pnode->FulfilledRequest("mnwsync");
 
                 // timeout
-                if (lastMasternodeWinner == 0 &&
+                if (winnerTimestamp == 0 &&
                     (RequestedMasternodeAttempt >= MASTERNODE_SYNC_THRESHOLD * 3 || GetTime() - nAssetSyncStarted > MASTERNODE_SYNC_TIMEOUT * 5)) {
                     if (IsSporkActive(SPORK_8_MASTERNODE_PAYMENT_ENFORCEMENT)) {
                         LogPrintf("CMasternodeSync::Process - ERROR - Sync has failed, will retry later\n");

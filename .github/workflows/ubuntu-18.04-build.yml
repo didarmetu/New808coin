@@ -250,6 +250,15 @@ jobs:
                 "--version" \
                 "v5[.]2[.]6[.]11-GA"
 
+              echo "========== RELEASE CAPABILITIES =========="
+              bash contrib/release/verify-capabilities.sh \
+                "$PACKAGE/bin/new808coind" \
+                "$PACKAGE/new808coin-qt"
+
+              mkdir -p "$PACKAGE/doc"
+              cp doc/multimaster.md doc/masternode_conf.md doc/release-notes-5.2.6.11.md doc/release-notes-5.2.6.10.md "$PACKAGE/doc/"
+              git rev-parse HEAD > "$PACKAGE/SOURCE_COMMIT.txt"
+
               ARCHIVE="$PACKAGE.tar.gz"
 
               tar -czf "$ARCHIVE" "$PACKAGE"

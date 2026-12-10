@@ -375,6 +375,21 @@ jobs:
             exit 1
           fi
 
+      - name: Verify unified release capabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="macos-${{ matrix.arch }}"
+
+          bash contrib/release/verify-capabilities.sh \
+            "$STAGE/bin/new808coind" \
+            "$STAGE/New808coin.app/Contents/MacOS/new808coin-qt"
+
+          mkdir -p "$STAGE/doc"
+          cp doc/multimaster.md doc/masternode_conf.md doc/release-notes-5.2.6.11.md doc/release-notes-5.2.6.10.md "$STAGE/doc/"
+          git rev-parse HEAD > "$STAGE/SOURCE_COMMIT.txt"
+
       - name: Archive architecture package
         shell: bash
         run: |
@@ -439,6 +454,25 @@ jobs:
           ARM_ROOT="extracted/arm64/macos-arm64"
           X86_ROOT="extracted/x86_64/macos-x86_64"
           PACKAGE="New808coin-macOS-universal"
+
+          echo "========== ARCHITECTURE SOURCE VERIFICATION =========="
+
+          test -s "$ARM_ROOT/SOURCE_COMMIT.txt"
+          test -s "$X86_ROOT/SOURCE_COMMIT.txt"
+
+          cmp "$ARM_ROOT/SOURCE_COMMIT.txt" "$X86_ROOT/SOURCE_COMMIT.txt"
+
+          SOURCE_COMMIT="$(cat "$ARM_ROOT/SOURCE_COMMIT.txt")"
+
+          test "$SOURCE_COMMIT" = "$GITHUB_SHA"
+
+          for DOC in multimaster.md masternode_conf.md release-notes-5.2.6.11.md release-notes-5.2.6.10.md
+          do
+            cmp "$ARM_ROOT/doc/$DOC" "$X86_ROOT/doc/$DOC"
+          done
+
+          echo "PASS: Matching architecture source commits."
+          echo "Source commit: $SOURCE_COMMIT"
 
           ditto "$ARM_ROOT" "$PACKAGE"
 
@@ -546,6 +580,24 @@ jobs:
             exit 1
           fi
 
+      - name: Include application release documentation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="New808coin-macOS-universal"
+          RESOURCES="$PACKAGE/New808coin.app/Contents/Resources"
+
+          mkdir -p "$RESOURCES/doc"
+
+          cp "$PACKAGE/doc/multimaster.md" "$RESOURCES/doc/"
+          cp "$PACKAGE/doc/masternode_conf.md" "$RESOURCES/doc/"
+          cp "$PACKAGE/doc/release-notes-5.2.6.11.md" "$RESOURCES/doc/"
+          cp "$PACKAGE/doc/release-notes-5.2.6.10.md" "$RESOURCES/doc/"
+          cp "$PACKAGE/SOURCE_COMMIT.txt" "$RESOURCES/"
+
+          echo "PASS: Application release metadata included."
+
       - name: Apply ad-hoc signatures
         shell: bash
         run: |
@@ -648,6 +700,15 @@ jobs:
           mkdir -p "$DMG_ROOT"
 
           ditto "$APP" "$DMG_ROOT/New808coin.app"
+
+          mkdir -p "$DMG_ROOT/doc"
+
+          cp "$PACKAGE/doc/multimaster.md" "$DMG_ROOT/doc/"
+          cp "$PACKAGE/doc/masternode_conf.md" "$DMG_ROOT/doc/"
+          cp "$PACKAGE/doc/release-notes-5.2.6.11.md" "$DMG_ROOT/doc/"
+          cp "$PACKAGE/doc/release-notes-5.2.6.10.md" "$DMG_ROOT/doc/"
+          cp "$PACKAGE/SOURCE_COMMIT.txt" "$DMG_ROOT/"
+
           ln -s /Applications "$DMG_ROOT/Applications"
 
           hdiutil create \

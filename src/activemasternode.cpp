@@ -37,11 +37,17 @@ void CActiveMasternode::ManageStatus()
     if (status == ACTIVE_MASTERNODE_SYNC_IN_PROCESS) status = ACTIVE_MASTERNODE_INITIAL;
 
     if (status == ACTIVE_MASTERNODE_INITIAL) {
-        CMasternode* pmn;
-        pmn = mnodeman.Find(pubKeyMasternode);
-        if (pmn != NULL) {
-            pmn->Check();
-            if (pmn->IsEnabled() && pmn->protocolVersion == PROTOCOL_VERSION) EnableHotColdMasterNode(pmn->vin, pmn->addr);
+        CMasternode snapshot;
+
+        if (mnodeman.GetCheckedMasternodeSnapshot(
+                pubKeyMasternode, snapshot)) {
+
+            if (snapshot.IsEnabled() &&
+                snapshot.protocolVersion == PROTOCOL_VERSION) {
+
+                EnableHotColdMasterNode(
+                    snapshot.vin, snapshot.addr);
+            }
         }
     }
 
@@ -181,45 +187,66 @@ bool CActiveMasternode::SendMasternodePing(std::string& errorMessage)
     CPubKey pubKeyMasternode;
     CKey keyMasternode;
 
-    if (!masternodeSigner.SetKey(strMasterNodePrivKey, errorMessage, keyMasternode, pubKeyMasternode)) {
-        errorMessage = strprintf("Error upon calling SetKey: %s\n", errorMessage);
+    if (!masternodeSigner.SetKey(
+            strMasterNodePrivKey,
+            errorMessage,
+            keyMasternode,
+            pubKeyMasternode)) {
+        errorMessage = strprintf(
+            "Error upon calling SetKey: %s\n",
+            errorMessage);
         return false;
     }
-
-    LogPrintf("CActiveMasternode::SendMasternodePing() - Relay Masternode Ping vin = %s\n", vin.ToString());
 
     CMasternodePing mnp(vin);
+
     if (!mnp.Sign(keyMasternode, pubKeyMasternode)) {
-        errorMessage = "Couldn't sign Masternode Ping";
+        errorMessage = "Couldn't construct or sign Masternode Ping";
         return false;
     }
 
-    // Update lastPing for our masternode in Masternode list
-    CMasternode* pmn = mnodeman.Find(vin);
-    if (pmn != NULL) {
-        if (pmn->IsPingedWithin(MASTERNODE_PING_SECONDS, mnp.sigTime)) {
-            errorMessage = "Too early to send Masternode Ping";
-            return false;
-        }
+    const CMasternodeMan::LocalPingResult result =
+        mnodeman.UpdateLocalMasternodePing(
+            mnp, pubKeyMasternode);
 
-        pmn->lastPing = mnp;
-        mnodeman.mapSeenMasternodePing.insert(make_pair(mnp.GetHash(), mnp));
+    switch (result) {
+    case CMasternodeMan::PING_TOO_EARLY:
+        errorMessage = "Too early to send Masternode Ping";
+        return false;
 
-        //mnodeman.mapSeenMasternodeBroadcast.lastPing is probably outdated, so we'll update it
-        CMasternodeBroadcast mnb(*pmn);
-        uint256 hash = mnb.GetHash();
-        if (mnodeman.mapSeenMasternodeBroadcast.count(hash)) mnodeman.mapSeenMasternodeBroadcast[hash].lastPing = mnp;
-
-        mnp.Relay();
-
-        return true;
-    } else {
-        // Seems like we are trying to send a ping while the Masternode is not registered in the network
-        errorMessage = "Masternode List doesn't include our Masternode, shutting down Masternode pinging service! " + vin.ToString();
+    case CMasternodeMan::PING_NOT_FOUND:
+        errorMessage =
+            "Masternode List doesn't include our Masternode, "
+            "shutting down Masternode pinging service! " +
+            vin.ToString();
         status = ACTIVE_MASTERNODE_NOT_CAPABLE;
         notCapableReason = errorMessage;
         return false;
+
+    case CMasternodeMan::PING_KEY_MISMATCH:
+        errorMessage =
+            "Configured masternode key does not match "
+            "the registered masternode";
+        status = ACTIVE_MASTERNODE_NOT_CAPABLE;
+        notCapableReason = errorMessage;
+        return false;
+
+    case CMasternodeMan::PING_UPDATED:
+        break;
+
+    default:
+        errorMessage = "Unexpected masternode ping result";
+        return false;
     }
+
+    LogPrintf(
+        "CActiveMasternode::SendMasternodePing() - Relay Masternode Ping vin = %s\n",
+        vin.ToString());
+
+    // Relay only after the manager has released its lock.
+    mnp.Relay();
+
+    return true;
 }
 
 bool CActiveMasternode::Register(std::string strService, std::string strKeyMasternode, std::string strTxHash, std::string strOutputIndex, std::string& errorMessage)
@@ -276,7 +303,7 @@ bool CActiveMasternode::Register(CTxIn vin, CService service, CKey keyCollateral
         LogPrintf("CActiveMasternode::Register() -  %s\n", errorMessage);
         return false;
     }
-    mnodeman.mapSeenMasternodePing.insert(make_pair(mnp.GetHash(), mnp));
+    mnodeman.RememberMasternodePing(mnp);
 
     LogPrintf("CActiveMasternode::Register() - Adding to Masternode list\n    service: %s\n    vin: %s\n", service.ToString(), vin.ToString());
     mnb = CMasternodeBroadcast(service, vin, pubKeyCollateralAddress, pubKeyMasternode, PROTOCOL_VERSION);
@@ -286,16 +313,12 @@ bool CActiveMasternode::Register(CTxIn vin, CService service, CKey keyCollateral
         LogPrintf("CActiveMasternode::Register() - %s\n", errorMessage);
         return false;
     }
-    mnodeman.mapSeenMasternodeBroadcast.insert(make_pair(mnb.GetHash(), mnb));
+    mnodeman.RememberMasternodeBroadcast(mnb);
     masternodeSync.AddedMasternodeList(mnb.GetHash());
 
-    CMasternode* pmn = mnodeman.Find(vin);
-    if (pmn == NULL) {
-        CMasternode mn(mnb);
-        mnodeman.Add(mn);
-    } else {
-        pmn->UpdateFromNewBroadcast(mnb);
-    }
+    // Update the registered identity under manager protection.
+    // Synchronization was already notified above.
+    mnodeman.UpdateMasternodeList(mnb, false);
 
     //send to all peers
     LogPrintf("CActiveMasternode::Register() - RelayElectionEntry vin = %s\n", vin.ToString());
